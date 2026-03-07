@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import List
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QListView,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.plugin_base import ScriptPlugin
+from app.plugin_loader import load_plugins
+from app.settings import AppSettings, SettingsStore
+from app.style import available_themes, build_stylesheet
+
+
+class PluginDialog(QDialog):
+    def __init__(self, plugin: ScriptPlugin, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(plugin.name)
+        self.resize(640, 360)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(plugin.create_widget())
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings: AppSettings, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self.resize(420, 240)
+
+        layout = QVBoxLayout(self)
+        grid = QGridLayout()
+
+        grid.addWidget(QLabel("Theme"), 0, 0)
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems(available_themes())
+        self.theme_combo.setCurrentText(settings.theme)
+        grid.addWidget(self.theme_combo, 0, 1)
+
+        grid.addWidget(QLabel("Startup View"), 1, 0)
+        self.start_view_combo = QComboBox()
+        self.start_view_combo.addItems(["classic", "gallery"])
+        self.start_view_combo.setCurrentText(settings.start_view)
+        grid.addWidget(self.start_view_combo, 1, 1)
+
+        grid.addWidget(QLabel("Tool Open Mode"), 2, 0)
+        self.open_mode_combo = QComboBox()
+        self.open_mode_combo.addItems(["embedded", "dialog"])
+        self.open_mode_combo.setCurrentText(settings.plugin_open_mode)
+        grid.addWidget(self.open_mode_combo, 2, 1)
+
+        layout.addLayout(grid)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_settings(self, current: AppSettings) -> AppSettings:
+        return AppSettings(
+            theme=self.theme_combo.currentText(),
+            start_view=self.start_view_combo.currentText(),
+            plugin_open_mode=self.open_mode_combo.currentText(),
+            width=current.width,
+            height=current.height,
+        )
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self._settings_store = SettingsStore(self._settings_path())
+        self._settings = self._settings_store.load()
+        self._active_plugin_widget: QWidget | None = None
+        self._selected_plugin: ScriptPlugin | None = None
+        self._syncing_selection = False
+
+        self.setWindowTitle("General Tools")
+        self.resize(self._settings.width, self._settings.height)
+
+        self._plugins = load_plugins()
+        self._filtered_plugins: List[ScriptPlugin] = list(self._plugins)
+
+        central = QWidget(self)
+        self.setCentralWidget(central)
+
+        main_layout = QVBoxLayout(central)
+        hero = QFrame()
+        hero.setObjectName("heroPanel")
+        hero_layout = QVBoxLayout(hero)
+        eyebrow = QLabel("Tool Shelf")
+        eyebrow.setObjectName("eyebrow")
+        hero_layout.addWidget(eyebrow)
+        title = QLabel("General Tools Aggregator")
+        title.setObjectName("heroTitle")
+        hero_layout.addWidget(title)
+        subtitle = QLabel("Searchable utility shelf with classic list mode, gallery mode, and embeddable tool panels.")
+        subtitle.setObjectName("heroSubtitle")
+        hero_layout.addWidget(subtitle)
+        main_layout.addWidget(hero)
+
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbarPanel")
+        toolbar_layout = QHBoxLayout(toolbar)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search by name or description...")
+        self.search_input.textChanged.connect(self.refresh_list)
+        toolbar_layout.addWidget(self.search_input, stretch=1)
+
+        self.open_button = QPushButton("Open")
+        self.open_button.setObjectName("primaryButton")
+        self.open_button.clicked.connect(self.open_selected_plugin)
+        toolbar_layout.addWidget(self.open_button)
+
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.clicked.connect(self.reload_plugins)
+        toolbar_layout.addWidget(self.refresh_button)
+
+        self.settings_button = QPushButton("Settings")
+        self.settings_button.clicked.connect(self.open_settings)
+        toolbar_layout.addWidget(self.settings_button)
+        main_layout.addWidget(toolbar)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        left_panel = QWidget()
+        left_layout = QVBoxLayout(left_panel)
+        self.catalog_tabs = QTabWidget()
+
+        self.list_widget = QListWidget()
+        self.list_widget.currentRowChanged.connect(self._on_classic_row_changed)
+        self.list_widget.itemDoubleClicked.connect(lambda _: self.open_selected_plugin())
+        self.catalog_tabs.addTab(self.list_widget, "Classic")
+
+        self.gallery_widget = QListWidget()
+        self.gallery_widget.setObjectName("galleryList")
+        self.gallery_widget.setViewMode(QListView.ViewMode.IconMode)
+        self.gallery_widget.setResizeMode(QListView.ResizeMode.Adjust)
+        self.gallery_widget.setMovement(QListView.Movement.Static)
+        self.gallery_widget.setSpacing(8)
+        self.gallery_widget.setWordWrap(True)
+        self.gallery_widget.currentRowChanged.connect(self._on_gallery_row_changed)
+        self.gallery_widget.itemDoubleClicked.connect(lambda _: self.open_selected_plugin())
+        self.catalog_tabs.addTab(self.gallery_widget, "Gallery")
+        left_layout.addWidget(self.catalog_tabs)
+        splitter.addWidget(left_panel)
+
+        detail_panel = QFrame()
+        detail_panel.setObjectName("detailPanel")
+        detail_layout = QVBoxLayout(detail_panel)
+        detail_eyebrow = QLabel("Selected Tool")
+        detail_eyebrow.setObjectName("eyebrow")
+        detail_layout.addWidget(detail_eyebrow)
+
+        self.detail_title = QLabel("Choose a tool")
+        self.detail_title.setObjectName("heroTitle")
+        detail_layout.addWidget(self.detail_title)
+
+        self.detail_description = QLabel("The current searchable list remains in the Classic tab. Use Gallery for a more visual browse mode.")
+        self.detail_description.setWordWrap(True)
+        self.detail_description.setObjectName("mutedText")
+        detail_layout.addWidget(self.detail_description)
+
+        self.detail_meta = QLabel("No tool selected")
+        self.detail_meta.setObjectName("mutedText")
+        detail_layout.addWidget(self.detail_meta)
+
+        detail_actions = QHBoxLayout()
+        self.embed_button = QPushButton("Open Here")
+        self.embed_button.setObjectName("primaryButton")
+        self.embed_button.clicked.connect(self.open_selected_embedded)
+        detail_actions.addWidget(self.embed_button)
+
+        self.dialog_button = QPushButton("Open in Dialog")
+        self.dialog_button.clicked.connect(self.open_selected_dialog)
+        detail_actions.addWidget(self.dialog_button)
+        detail_actions.addStretch()
+        detail_layout.addLayout(detail_actions)
+
+        self.plugin_host_frame = QFrame()
+        self.plugin_host_frame.setObjectName("pluginHostFrame")
+        self.plugin_host_layout = QVBoxLayout(self.plugin_host_frame)
+        self.plugin_host_layout.setContentsMargins(12, 12, 12, 12)
+        self.plugin_host_placeholder = QLabel("Open a tool here to keep the catalog visible while you work.")
+        self.plugin_host_placeholder.setWordWrap(True)
+        self.plugin_host_placeholder.setObjectName("mutedText")
+        self.plugin_host_layout.addWidget(self.plugin_host_placeholder)
+        detail_layout.addWidget(self.plugin_host_frame, stretch=1)
+        splitter.addWidget(detail_panel)
+        splitter.setStretchFactor(0, 4)
+        splitter.setStretchFactor(1, 5)
+
+        main_layout.addWidget(splitter, stretch=1)
+        self._apply_settings()
+        self.refresh_list()
+        self.catalog_tabs.setCurrentIndex(0 if self._settings.start_view == "classic" else 1)
+
+    def reload_plugins(self) -> None:
+        self._plugins = load_plugins()
+        self._plugins.sort(key=lambda item: item.name.lower())
+        self.refresh_list()
+
+    def refresh_list(self) -> None:
+        query = self.search_input.text().strip().lower()
+        if not query:
+            self._filtered_plugins = list(self._plugins)
+        else:
+            self._filtered_plugins = [
+                p
+                for p in self._plugins
+                if query in p.name.lower() or query in p.description.lower()
+            ]
+
+        self._syncing_selection = True
+        self.list_widget.clear()
+        self.gallery_widget.clear()
+        for plugin in self._filtered_plugins:
+            classic_item = QListWidgetItem(f"{plugin.name}\n{plugin.description}")
+            classic_item.setData(Qt.ItemDataRole.UserRole, plugin.plugin_id)
+            self.list_widget.addItem(classic_item)
+
+            gallery_item = QListWidgetItem(plugin.name)
+            gallery_item.setData(Qt.ItemDataRole.UserRole, plugin.plugin_id)
+            gallery_item.setToolTip(plugin.description)
+            self.gallery_widget.addItem(gallery_item)
+
+        if self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+            self.gallery_widget.setCurrentRow(0)
+            self._select_plugin_by_row(0)
+        else:
+            self._selected_plugin = None
+            self._update_detail_panel()
+        self._syncing_selection = False
+
+    def open_selected_plugin(self) -> None:
+        if self._selected_plugin is None:
+            QMessageBox.warning(self, "No Selection", "Please select a script first.")
+            return
+        if self._settings.plugin_open_mode == "embedded":
+            self.open_selected_embedded()
+        else:
+            self.open_selected_dialog()
+
+    def open_selected_dialog(self) -> None:
+        plugin = self._require_selected_plugin()
+        if plugin is None:
+            return
+        dialog = PluginDialog(plugin, self)
+        dialog.exec()
+
+    def open_selected_embedded(self) -> None:
+        plugin = self._require_selected_plugin()
+        if plugin is None:
+            return
+
+        if self._active_plugin_widget is not None:
+            self._active_plugin_widget.setParent(None)
+            self._active_plugin_widget.deleteLater()
+            self._active_plugin_widget = None
+
+        self.plugin_host_placeholder.hide()
+        self._active_plugin_widget = plugin.create_widget()
+        self.plugin_host_layout.addWidget(self._active_plugin_widget)
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(self._settings, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        updated = dialog.selected_settings(self._settings)
+        updated.width = self.width()
+        updated.height = self.height()
+        self._settings = updated
+        self._settings_store.save(self._settings)
+        self._apply_settings()
+        self.catalog_tabs.setCurrentIndex(0 if self._settings.start_view == "classic" else 1)
+
+    def closeEvent(self, event) -> None:  # type: ignore[override]
+        self._settings.width = self.width()
+        self._settings.height = self.height()
+        self._settings_store.save(self._settings)
+        super().closeEvent(event)
+
+    def _on_classic_row_changed(self, row: int) -> None:
+        if self._syncing_selection:
+            return
+        self._sync_lists(row, source="classic")
+
+    def _on_gallery_row_changed(self, row: int) -> None:
+        if self._syncing_selection:
+            return
+        self._sync_lists(row, source="gallery")
+
+    def _sync_lists(self, row: int, source: str) -> None:
+        self._syncing_selection = True
+        try:
+            if source != "classic":
+                self.list_widget.setCurrentRow(row)
+            if source != "gallery":
+                self.gallery_widget.setCurrentRow(row)
+            self._select_plugin_by_row(row)
+        finally:
+            self._syncing_selection = False
+
+    def _select_plugin_by_row(self, row: int) -> None:
+        if 0 <= row < len(self._filtered_plugins):
+            self._selected_plugin = self._filtered_plugins[row]
+        else:
+            self._selected_plugin = None
+        self._update_detail_panel()
+
+    def _update_detail_panel(self) -> None:
+        plugin = self._selected_plugin
+        enabled = plugin is not None
+        self.open_button.setEnabled(enabled)
+        self.embed_button.setEnabled(enabled)
+        self.dialog_button.setEnabled(enabled)
+
+        if plugin is None:
+            self.detail_title.setText("Choose a tool")
+            self.detail_description.setText("The current searchable list remains in the Classic tab. Use Gallery for a more visual browse mode.")
+            self.detail_meta.setText("No tool selected")
+            return
+
+        self.detail_title.setText(plugin.name)
+        self.detail_description.setText(plugin.description)
+        self.detail_meta.setText(f"Plugin ID: {plugin.plugin_id}")
+
+    def _require_selected_plugin(self) -> ScriptPlugin | None:
+        if self._selected_plugin is None:
+            QMessageBox.warning(self, "No Selection", "Please select a script first.")
+            return None
+        return self._selected_plugin
+
+    def _apply_settings(self) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(build_stylesheet(self._settings.theme))
+
+    @staticmethod
+    def _settings_path() -> Path:
+        return Path(__file__).resolve().parents[1] / "app_data" / "ui_settings.json"
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

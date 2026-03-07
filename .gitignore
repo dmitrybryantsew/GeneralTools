@@ -1,0 +1,53 @@
+# Python cache / build
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+*.so
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Local app state and generated artifacts
+app_data/
+output/
+downloads/
+failed_downloads.txt
+*.log
+
+# IDE / editor
+.idea/
+.vscode/
+*.suo
+*.user
+*.userossc
+*.swp
+*.tmp
+
+# OS files
+Thumbs.db
+Desktop.ini
+
+# Generated media and exports
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp3
+*.m4a
+*.opus
+*.mp4
+*.mkv
+*.webm
+*.txt
+
+# Keep actual source docs
+!README.md

@@ -1,0 +1,2 @@
+"""Script aggregator application package."""
+
