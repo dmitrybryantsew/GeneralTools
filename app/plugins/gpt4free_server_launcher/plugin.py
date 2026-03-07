@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess
@@ -28,6 +29,7 @@ from app.plugin_base import ScriptPlugin
 DEFAULT_PROJECT_PATH = r"H:\Common\pythonProject\gpt4freeTest"
 DEFAULT_COMMAND = "python server.py"
 DEFAULT_TRANSCRIPT_PAGE = r"H:\Common\pythonProject\gpt4freeTest\Transcript API test Page.html"
+DEFAULT_PORT = "8001"
 
 
 class Gpt4FreeServerLauncherWidget(QWidget):
@@ -64,6 +66,10 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.command_input.setPlaceholderText("Example: python server.py")
         form.addRow("Start Command:", self.command_input)
 
+        self.port_input = QLineEdit(settings.get("port", DEFAULT_PORT))
+        self.port_input.setPlaceholderText("Expected server port")
+        form.addRow("Expected Port:", self.port_input)
+
         transcript_row = QHBoxLayout()
         self.transcript_page_input = QLineEdit(settings.get("transcript_page", DEFAULT_TRANSCRIPT_PAGE))
         transcript_browse_btn = QPushButton("Browse")
@@ -91,6 +97,18 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.stop_btn.clicked.connect(self.stop_server)
         self.stop_btn.setEnabled(False)
         button_row.addWidget(self.stop_btn)
+
+        self.check_port_btn = QPushButton("Check Port")
+        self.check_port_btn.clicked.connect(self.check_port_status)
+        button_row.addWidget(self.check_port_btn)
+
+        self.stop_port_owner_btn = QPushButton("Stop Port Owner")
+        self.stop_port_owner_btn.clicked.connect(self.stop_port_owner)
+        button_row.addWidget(self.stop_port_owner_btn)
+
+        self.open_server_btn = QPushButton("Open Server URL")
+        self.open_server_btn.clicked.connect(self.open_server_url)
+        button_row.addWidget(self.open_server_btn)
 
         self.open_transcript_btn = QPushButton("Open Transcript Page")
         self.open_transcript_btn.clicked.connect(self.open_transcript_page)
@@ -131,6 +149,7 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         payload = {
             "project_path": self.project_path_input.text().strip(),
             "command": self.command_input.text().strip(),
+            "port": self.port_input.text().strip(),
             "transcript_page": self.transcript_page_input.text().strip(),
             "use_managed_venv": self.use_managed_venv.isChecked(),
         }
@@ -160,6 +179,47 @@ class Gpt4FreeServerLauncherWidget(QWidget):
 
     def _server_project_path(self) -> Path:
         return Path(self.project_path_input.text().strip())
+
+    def _expected_port(self) -> int | None:
+        raw = self.port_input.text().strip()
+        if not raw:
+            return None
+        try:
+            port = int(raw)
+        except ValueError:
+            return None
+        return port if 1 <= port <= 65535 else None
+
+    def _find_port_pid(self, port: int) -> int | None:
+        try:
+            result = subprocess.run(
+                ["netstat", "-ano", "-p", "tcp"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except Exception:
+            return None
+
+        target = f"127.0.0.1:{port}"
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 5:
+                continue
+            local_address = parts[1]
+            state = parts[3]
+            pid = parts[4]
+            if local_address.endswith(f":{port}") and state.upper() == "LISTENING":
+                try:
+                    return int(pid)
+                except ValueError:
+                    return None
+            if local_address == target and state.upper() == "LISTENING":
+                try:
+                    return int(pid)
+                except ValueError:
+                    return None
+        return None
 
     def _managed_venv_python(self, project_path: Path) -> Path:
         venvs_root = self._root / "app_data" / "venvs"
@@ -237,6 +297,55 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self._save_settings()
         os.startfile(str(project_path))
 
+    def open_server_url(self) -> None:
+        port = self._expected_port()
+        if port is None:
+            QMessageBox.warning(self, "Invalid Port", "Expected port must be an integer between 1 and 65535.")
+            return
+        os.startfile(f"http://127.0.0.1:{port}")
+
+    def check_port_status(self) -> None:
+        port = self._expected_port()
+        if port is None:
+            QMessageBox.warning(self, "Invalid Port", "Expected port must be an integer between 1 and 65535.")
+            return
+
+        pid = self._find_port_pid(port)
+        if pid is None:
+            message = f"Port {port} is free."
+        else:
+            message = f"Port {port} is already in use by PID {pid}."
+        self.status_label.setText(message)
+        self.log_output.append(f"> {message}")
+
+    def stop_port_owner(self) -> None:
+        port = self._expected_port()
+        if port is None:
+            QMessageBox.warning(self, "Invalid Port", "Expected port must be an integer between 1 and 65535.")
+            return
+
+        pid = self._find_port_pid(port)
+        if pid is None:
+            QMessageBox.information(self, "Port Free", f"No listening process found on port {port}.")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Stop Existing Process",
+            f"Kill PID {pid} that is listening on port {port}?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], check=False, capture_output=True, text=True)
+        except Exception as exc:
+            QMessageBox.critical(self, "Kill Failed", f"Failed to stop PID {pid}:\n{exc}")
+            return
+
+        self.log_output.append(f"> Stopped PID {pid} on port {port}")
+        self.status_label.setText(f"Stopped PID {pid} on port {port}")
+
     def start_server(self) -> None:
         if self._server_process.state() != QProcess.ProcessState.NotRunning:
             QMessageBox.information(self, "Already Running", "Server process is already running.")
@@ -253,6 +362,21 @@ class Gpt4FreeServerLauncherWidget(QWidget):
             return
         if not command:
             QMessageBox.warning(self, "Invalid Command", "Please provide a start command.")
+            return
+        port = self._expected_port()
+        if port is None:
+            QMessageBox.warning(self, "Invalid Port", "Expected port must be an integer between 1 and 65535.")
+            return
+
+        pid = self._find_port_pid(port)
+        if pid is not None:
+            QMessageBox.warning(
+                self,
+                "Port In Use",
+                f"Port {port} is already in use by PID {pid}. Stop that process or change the server port before starting.",
+            )
+            self.log_output.append(f"> Start blocked: port {port} is already in use by PID {pid}")
+            self.status_label.setText(f"Status: Port {port} already in use")
             return
 
         self._save_settings()
@@ -355,6 +479,9 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.start_btn.setEnabled(not server_running and not task_running)
         self.stop_btn.setEnabled(server_running)
         self.install_btn.setEnabled(not server_running and not task_running)
+        self.check_port_btn.setEnabled(not task_running)
+        self.stop_port_owner_btn.setEnabled(not task_running)
+        self.open_server_btn.setEnabled(not task_running)
         self.open_transcript_btn.setEnabled(not task_running)
         self.open_project_btn.setEnabled(not task_running)
 
