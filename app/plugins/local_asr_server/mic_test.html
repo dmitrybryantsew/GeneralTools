@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local ASR Microphone Test</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #171a1f;
+      color: #e7eaf0;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+    }
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    section {
+      border: 1px solid #313844;
+      border-radius: 8px;
+      padding: 16px;
+      background: #20242b;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      color: #aeb7c5;
+      font-size: 13px;
+    }
+    input, textarea, button {
+      font: inherit;
+      border-radius: 6px;
+      border: 1px solid #3b4452;
+      background: #111419;
+      color: #e7eaf0;
+      padding: 9px 10px;
+    }
+    textarea {
+      min-height: 170px;
+      resize: vertical;
+      line-height: 1.45;
+    }
+    button {
+      cursor: pointer;
+      background: #2d6cdf;
+      border-color: #2d6cdf;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #2a3039;
+      border-color: #465060;
+    }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .row > label {
+      flex: 1 1 360px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: #15191f;
+      border: 1px solid #313844;
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .stat b {
+      display: block;
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .stat span {
+      color: #aeb7c5;
+      font-size: 12px;
+    }
+    .status {
+      color: #9fd1ff;
+      min-height: 22px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 800px) {
+      body { padding: 14px; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="row">
+      <label>
+        Transcription endpoint
+        <input id="endpoint" value="http://127.0.0.1:8002/v1/audio/transcriptions">
+      </label>
+      <label>
+        Language
+        <select id="language">
+          <option value="ru" selected>Russian</option>
+          <option value="en">English</option>
+          <option value="auto">Auto detect</option>
+        </select>
+      </label>
+      <button id="recordBtn">Record</button>
+      <button id="stopBtn" class="secondary" disabled>Stop</button>
+      <button id="sendBtn" disabled>Transcribe</button>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+
+  <section class="stats" aria-label="Stats">
+    <div class="stat"><b id="durationStat">0.00 s</b><span>audio duration</span></div>
+    <div class="stat"><b id="latencyStat">0 ms</b><span>request latency</span></div>
+    <div class="stat"><b id="rtfStat">0.00x</b><span>real-time factor</span></div>
+    <div class="stat"><b id="sizeStat">0 KB</b><span>uploaded WAV size</span></div>
+    <div class="stat"><b id="wordsStat">0</b><span>words</span></div>
+    <div class="stat"><b id="speedStat">0 ch/s</b><span>text speed</span></div>
+  </section>
+
+  <section class="grid">
+    <label>
+      Transcript
+      <textarea id="transcript" readonly></textarea>
+    </label>
+    <label>
+      Optional reference text
+      <textarea id="reference" placeholder="Paste expected text to compute rough WER/CER."></textarea>
+    </label>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><b id="werStat">-</b><span>rough WER</span></div>
+    <div class="stat"><b id="cerStat">-</b><span>rough CER</span></div>
+    <div class="stat"><b id="charsStat">0</b><span>characters</span></div>
+    <div class="stat"><b id="sampleRateStat">-</b><span>sample rate</span></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+let stream = null;
+let audioContext = null;
+let source = null;
+let processor = null;
+let chunks = [];
+let sampleRate = 0;
+let startedAt = 0;
+let stoppedAt = 0;
+let wavBlob = null;
+
+function setStatus(text) {
+  $("status").textContent = text;
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function mergeFloat32(parts) {
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  const merged = new Float32Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    merged.set(part, offset);
+    offset += part.length;
+  }
+  return merged;
+}
+
+function encodeWav(samples, rate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  writeString(view, 0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(view, 8, "WAVE");
+  writeString(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(view, 36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (const sample of samples) {
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([view], { type: "audio/wav" });
+}
+
+function writeString(view, offset, text) {
+  for (let i = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}
+
+function normalizeText(text) {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function editDistance(a, b) {
+  const prev = Array(b.length + 1).fill(0).map((_, i) => i);
+  const curr = Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      curr[j] = Math.min(
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    for (let j = 0; j < curr.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function updateQualityStats(text) {
+  const ref = normalizeText($("reference").value);
+  const hyp = normalizeText(text);
+  if (!ref || !hyp) {
+    $("werStat").textContent = "-";
+    $("cerStat").textContent = "-";
+    return;
+  }
+  const refWords = ref.split(" ").filter(Boolean);
+  const hypWords = hyp.split(" ").filter(Boolean);
+  const wer = editDistance(refWords, hypWords) / Math.max(refWords.length, 1);
+  const cer = editDistance([...ref], [...hyp]) / Math.max(ref.length, 1);
+  $("werStat").textContent = `${(wer * 100).toFixed(1)}%`;
+  $("cerStat").textContent = `${(cer * 100).toFixed(1)}%`;
+}
+
+async function startRecording() {
+  wavBlob = null;
+  chunks = [];
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
+  });
+  audioContext = new AudioContext();
+  sampleRate = audioContext.sampleRate;
+  source = audioContext.createMediaStreamSource(stream);
+  processor = audioContext.createScriptProcessor(4096, 1, 1);
+  processor.onaudioprocess = (event) => {
+    chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+  };
+  source.connect(processor);
+  processor.connect(audioContext.destination);
+  startedAt = performance.now();
+  stoppedAt = 0;
+  $("recordBtn").disabled = true;
+  $("stopBtn").disabled = false;
+  $("sendBtn").disabled = true;
+  $("transcript").value = "";
+  $("sampleRateStat").textContent = `${sampleRate} Hz`;
+  setStatus("Recording...");
+}
+
+async function stopRecording() {
+  stoppedAt = performance.now();
+  if (processor) processor.disconnect();
+  if (source) source.disconnect();
+  if (stream) stream.getTracks().forEach((track) => track.stop());
+  if (audioContext) await audioContext.close();
+  const samples = mergeFloat32(chunks);
+  wavBlob = encodeWav(samples, sampleRate);
+  const seconds = Math.max(0, (stoppedAt - startedAt) / 1000);
+  $("durationStat").textContent = `${seconds.toFixed(2)} s`;
+  $("sizeStat").textContent = formatBytes(wavBlob.size);
+  $("recordBtn").disabled = false;
+  $("stopBtn").disabled = true;
+  $("sendBtn").disabled = false;
+  setStatus("Recording ready.");
+}
+
+async function transcribe() {
+  if (!wavBlob) return;
+  const endpoint = $("endpoint").value.trim();
+  const seconds = Math.max(0.001, (stoppedAt - startedAt) / 1000);
+  const form = new FormData();
+  form.append("file", wavBlob, "voice.wav");
+  form.append("model", "qwen3-asr");
+  form.append("response_format", "json");
+  form.append("language", $("language").value);
+  $("sendBtn").disabled = true;
+  setStatus("Uploading and transcribing...");
+  const t0 = performance.now();
+  let responseText = "";
+  try {
+    const response = await fetch(endpoint, { method: "POST", body: form });
+    responseText = await response.text();
+    if (!response.ok) throw new Error(responseText || `${response.status} ${response.statusText}`);
+    let parsed = null;
+    try { parsed = JSON.parse(responseText); } catch (_) {}
+    const text = parsed?.text || parsed?.transcript || parsed?.result || responseText;
+    const latencyMs = performance.now() - t0;
+    const words = normalizeText(text).split(" ").filter(Boolean);
+    $("transcript").value = text;
+    $("latencyStat").textContent = `${Math.round(latencyMs)} ms`;
+    $("rtfStat").textContent = `${(latencyMs / 1000 / seconds).toFixed(2)}x`;
+    $("wordsStat").textContent = `${words.length}`;
+    $("charsStat").textContent = `${text.length}`;
+    $("speedStat").textContent = `${(text.length / Math.max(latencyMs / 1000, 0.001)).toFixed(1)} ch/s`;
+    updateQualityStats(text);
+    setStatus("Done.");
+  } catch (error) {
+    setStatus(`Transcription failed: ${error.message}`);
+    $("transcript").value = responseText || String(error);
+  } finally {
+    $("sendBtn").disabled = false;
+  }
+}
+
+$("recordBtn").addEventListener("click", () => startRecording().catch((error) => setStatus(error.message)));
+$("stopBtn").addEventListener("click", () => stopRecording().catch((error) => setStatus(error.message)));
+$("sendBtn").addEventListener("click", () => transcribe());
+$("reference").addEventListener("input", () => updateQualityStats($("transcript").value));
+</script>
+</body>
+</html>

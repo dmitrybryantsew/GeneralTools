@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local LLM Chat Test</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #171a1f;
+      color: #e7eaf0;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+    }
+    main {
+      max-width: 1150px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    section {
+      border: 1px solid #313844;
+      border-radius: 8px;
+      padding: 16px;
+      background: #20242b;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      color: #aeb7c5;
+      font-size: 13px;
+    }
+    input, textarea, button {
+      font: inherit;
+      border-radius: 6px;
+      border: 1px solid #3b4452;
+      background: #111419;
+      color: #e7eaf0;
+      padding: 9px 10px;
+    }
+    textarea {
+      resize: vertical;
+      line-height: 1.45;
+    }
+    button {
+      cursor: pointer;
+      background: #2d6cdf;
+      border-color: #2d6cdf;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #2a3039;
+      border-color: #465060;
+    }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .row > label {
+      flex: 1 1 240px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: #15191f;
+      border: 1px solid #313844;
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .stat b {
+      display: block;
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .stat span {
+      color: #aeb7c5;
+      font-size: 12px;
+    }
+    .status {
+      min-height: 22px;
+      color: #9fd1ff;
+    }
+    #messages {
+      min-height: 320px;
+      white-space: pre-wrap;
+    }
+    #prompt {
+      min-height: 120px;
+    }
+    @media (max-width: 850px) {
+      body { padding: 14px; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="row">
+      <label>
+        Chat endpoint
+        <input id="endpoint" value="http://127.0.0.1:8004/v1/chat/completions">
+      </label>
+      <label>
+        Model alias
+        <input id="model" value="qwen3.5-4b">
+      </label>
+      <label>
+        Temperature
+        <input id="temperature" type="number" min="0" max="2" step="0.05" value="0.7">
+      </label>
+      <label>
+        Max tokens
+        <input id="maxTokens" type="number" min="1" max="8192" step="1" value="1024">
+      </label>
+      <button id="sendBtn">Send</button>
+      <button id="clearBtn" class="secondary">Clear</button>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+
+  <section class="grid">
+    <label>
+      System prompt
+      <textarea id="system">You are a concise local assistant. Answer directly. Do not include hidden reasoning or a thinking trace. Ask before taking risky actions.</textarea>
+    </label>
+    <label>
+      User prompt
+      <textarea id="prompt">/no_think
+Write a short plan for organizing a local llama.cpp tool launcher.</textarea>
+    </label>
+  </section>
+
+  <section class="stats" aria-label="Stats">
+    <div class="stat"><b id="latencyStat">0 ms</b><span>latency</span></div>
+    <div class="stat"><b id="tokensStat">0</b><span>completion tokens</span></div>
+    <div class="stat"><b id="speedStat">0 tok/s</b><span>generation speed</span></div>
+    <div class="stat"><b id="charsStat">0</b><span>characters</span></div>
+  </section>
+
+  <section>
+    <label>
+      Conversation
+      <textarea id="messages" readonly></textarea>
+    </label>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const messages = [];
+
+function setStatus(text) {
+  $("status").textContent = text;
+}
+
+function renderMessages() {
+  $("messages").value = messages.map((m) => `${m.role.toUpperCase()}\n${m.content}`).join("\n\n");
+}
+
+function roughTokens(text) {
+  return Math.max(1, Math.round(text.length / 4));
+}
+
+async function sendMessage() {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) {
+    setStatus("Enter a prompt first.");
+    return;
+  }
+  const system = $("system").value.trim();
+  const endpoint = $("endpoint").value.trim();
+  const bodyMessages = [];
+  if (system) bodyMessages.push({ role: "system", content: system });
+  bodyMessages.push(...messages);
+  bodyMessages.push({ role: "user", content: prompt });
+
+  $("sendBtn").disabled = true;
+  setStatus("Generating...");
+  const t0 = performance.now();
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: $("model").value.trim() || "local-model",
+        messages: bodyMessages,
+        temperature: Number($("temperature").value || 0.7),
+        max_tokens: Number($("maxTokens").value || 1024),
+        stream: false
+      })
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(text || `${response.status} ${response.statusText}`);
+    const parsed = JSON.parse(text);
+    const message = parsed.choices?.[0]?.message || {};
+    const answer = message.content || message.reasoning_content || parsed.content || text;
+    const usageTokens = parsed.usage?.completion_tokens || roughTokens(answer);
+    const latencyMs = performance.now() - t0;
+    messages.push({ role: "user", content: prompt });
+    messages.push({ role: "assistant", content: answer });
+    $("prompt").value = "";
+    renderMessages();
+    $("latencyStat").textContent = `${Math.round(latencyMs)} ms`;
+    $("tokensStat").textContent = `${usageTokens}`;
+    $("speedStat").textContent = `${(usageTokens / Math.max(latencyMs / 1000, 0.001)).toFixed(1)} tok/s`;
+    $("charsStat").textContent = `${answer.length}`;
+    setStatus("Done.");
+  } catch (error) {
+    setStatus(`Request failed: ${error.message}`);
+  } finally {
+    $("sendBtn").disabled = false;
+  }
+}
+
+$("sendBtn").addEventListener("click", () => sendMessage());
+$("clearBtn").addEventListener("click", () => {
+  messages.length = 0;
+  renderMessages();
+  setStatus("Conversation cleared.");
+});
+$("prompt").addEventListener("keydown", (event) => {
+  if (event.ctrlKey && event.key === "Enter") {
+    sendMessage();
+  }
+});
+</script>
+</body>
+</html>

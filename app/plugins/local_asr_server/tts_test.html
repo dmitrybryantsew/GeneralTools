@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Qwen3-TTS Test</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #171a1f;
+      color: #e7eaf0;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+    }
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    section {
+      border: 1px solid #313844;
+      border-radius: 8px;
+      padding: 16px;
+      background: #20242b;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      color: #aeb7c5;
+      font-size: 13px;
+    }
+    input, textarea, select, button {
+      font: inherit;
+      border-radius: 6px;
+      border: 1px solid #3b4452;
+      background: #111419;
+      color: #e7eaf0;
+      padding: 9px 10px;
+    }
+    textarea {
+      min-height: 160px;
+      resize: vertical;
+      line-height: 1.45;
+    }
+    button {
+      cursor: pointer;
+      background: #2d6cdf;
+      border-color: #2d6cdf;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #2a3039;
+      border-color: #465060;
+    }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+    audio {
+      width: 100%;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: end;
+    }
+    .row > label {
+      flex: 1 1 260px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: #15191f;
+      border: 1px solid #313844;
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .stat b {
+      display: block;
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .stat span {
+      color: #aeb7c5;
+      font-size: 12px;
+    }
+    .status {
+      color: #9fd1ff;
+      min-height: 22px;
+    }
+    @media (max-width: 800px) {
+      body { padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="row">
+      <label>
+        Speech endpoint
+        <input id="endpoint" value="http://127.0.0.1:8003/v1/audio/speech">
+      </label>
+      <label>
+        Voice
+        <select id="voice">
+          <option value="aiden">aiden</option>
+          <option value="ryan" selected>ryan</option>
+          <option value="serena">serena</option>
+          <option value="vivian">vivian</option>
+          <option value="ono_anna">ono_anna</option>
+          <option value="sohee">sohee</option>
+          <option value="uncle_fu">uncle_fu</option>
+          <option value="dylan">dylan</option>
+          <option value="eric">eric</option>
+        </select>
+      </label>
+      <label>
+        Speed
+        <input id="speed" type="number" min="0.5" max="2" step="0.1" value="1.0">
+      </label>
+      <button id="speakBtn">Synthesize</button>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+
+  <section>
+    <label>
+      Text
+      <textarea id="text">Hello, this is a local Qwen three text to speech speed test running through CrispASR.</textarea>
+    </label>
+  </section>
+
+  <section>
+    <label>
+      Optional instructions
+      <input id="instructions" placeholder="For CustomVoice this is optional style control; leave empty for baseline.">
+    </label>
+  </section>
+
+  <section class="stats" aria-label="Stats">
+    <div class="stat"><b id="latencyStat">0 ms</b><span>request latency</span></div>
+    <div class="stat"><b id="durationStat">0.00 s</b><span>generated audio</span></div>
+    <div class="stat"><b id="rtfStat">0.00x</b><span>real-time factor</span></div>
+    <div class="stat"><b id="sizeStat">0 KB</b><span>downloaded WAV</span></div>
+    <div class="stat"><b id="charsStat">0</b><span>input characters</span></div>
+    <div class="stat"><b id="speedStat">0 ch/s</b><span>text throughput</span></div>
+  </section>
+
+  <section>
+    <audio id="audio" controls></audio>
+  </section>
+
+  <section>
+    <label>
+      Raw response or error
+      <textarea id="raw" readonly></textarea>
+    </label>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let lastObjectUrl = null;
+
+function setStatus(text) {
+  $("status").textContent = text;
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function readWavDuration(blob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const view = new DataView(reader.result);
+        if (String.fromCharCode(...new Uint8Array(reader.result, 0, 4)) !== "RIFF") {
+          resolve(0);
+          return;
+        }
+        let offset = 12;
+        let sampleRate = 0;
+        let byteRate = 0;
+        let dataBytes = 0;
+        while (offset + 8 <= view.byteLength) {
+          const id = String.fromCharCode(
+            view.getUint8(offset),
+            view.getUint8(offset + 1),
+            view.getUint8(offset + 2),
+            view.getUint8(offset + 3)
+          );
+          const size = view.getUint32(offset + 4, true);
+          if (id === "fmt ") {
+            sampleRate = view.getUint32(offset + 12, true);
+            byteRate = view.getUint32(offset + 16, true);
+          } else if (id === "data") {
+            dataBytes = size;
+            break;
+          }
+          offset += 8 + size + (size % 2);
+        }
+        resolve(byteRate > 0 ? dataBytes / byteRate : 0);
+      } catch (_) {
+        resolve(0);
+      }
+    };
+    reader.onerror = () => resolve(0);
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+async function synthesize() {
+  const endpoint = $("endpoint").value.trim();
+  const input = $("text").value.trim();
+  if (!input) {
+    setStatus("Enter text first.");
+    return;
+  }
+
+  $("speakBtn").disabled = true;
+  $("raw").value = "";
+  setStatus("Synthesizing...");
+  const t0 = performance.now();
+  let responseText = "";
+
+  try {
+    const body = {
+      model: "qwen3-tts",
+      input,
+      voice: $("voice").value,
+      response_format: "wav",
+      speed: Number($("speed").value || 1)
+    };
+    const instructions = $("instructions").value.trim();
+    if (instructions) body.instructions = instructions;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!response.ok) {
+      responseText = await response.text();
+      throw new Error(responseText || `${response.status} ${response.statusText}`);
+    }
+    if (!contentType.includes("audio") && !contentType.includes("octet-stream")) {
+      responseText = await response.text();
+      throw new Error(responseText || `Unexpected content type: ${contentType}`);
+    }
+
+    const blob = await response.blob();
+    const latencyMs = performance.now() - t0;
+    const duration = await readWavDuration(blob);
+    if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
+    lastObjectUrl = URL.createObjectURL(blob);
+    $("audio").src = lastObjectUrl;
+    $("latencyStat").textContent = `${Math.round(latencyMs)} ms`;
+    $("durationStat").textContent = duration ? `${duration.toFixed(2)} s` : "-";
+    $("rtfStat").textContent = duration ? `${(latencyMs / 1000 / duration).toFixed(2)}x` : "-";
+    $("sizeStat").textContent = formatBytes(blob.size);
+    $("charsStat").textContent = `${input.length}`;
+    $("speedStat").textContent = `${(input.length / Math.max(latencyMs / 1000, 0.001)).toFixed(1)} ch/s`;
+    $("raw").value = `OK: ${blob.size} bytes, ${contentType || "audio"}`;
+    setStatus("Done.");
+  } catch (error) {
+    $("raw").value = responseText || String(error);
+    setStatus(`TTS failed: ${error.message}`);
+  } finally {
+    $("speakBtn").disabled = false;
+  }
+}
+
+$("speakBtn").addEventListener("click", () => synthesize());
+</script>
+</body>
+</html>
