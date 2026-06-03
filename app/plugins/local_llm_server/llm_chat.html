@@ -11,20 +11,12 @@
       background: #171a1f;
       color: #e7eaf0;
     }
-    body {
-      margin: 0;
-      padding: 24px;
-    }
-    main {
-      max-width: 1150px;
-      margin: 0 auto;
-      display: grid;
-      gap: 16px;
-    }
+    body { margin: 0; padding: 20px; }
+    main { max-width: 1180px; margin: 0 auto; display: grid; gap: 14px; }
     section {
       border: 1px solid #313844;
       border-radius: 8px;
-      padding: 16px;
+      padding: 14px;
       background: #20242b;
     }
     label {
@@ -41,72 +33,83 @@
       color: #e7eaf0;
       padding: 9px 10px;
     }
-    textarea {
-      resize: vertical;
-      line-height: 1.45;
-    }
+    textarea { resize: vertical; line-height: 1.45; }
     button {
       cursor: pointer;
       background: #2d6cdf;
       border-color: #2d6cdf;
       font-weight: 600;
     }
-    button.secondary {
-      background: #2a3039;
-      border-color: #465060;
+    button.secondary { background: #2a3039; border-color: #465060; }
+    button:disabled { cursor: not-allowed; opacity: 0.55; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    .row > label { flex: 1 1 220px; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+    .tabs { display: flex; gap: 8px; padding: 0; border: 0; background: transparent; }
+    .tab {
+      background: #15191f;
+      border-color: #313844;
+      color: #aeb7c5;
     }
-    button:disabled {
-      cursor: not-allowed;
-      opacity: 0.55;
+    .tab.active {
+      background: #2d6cdf;
+      border-color: #2d6cdf;
+      color: #ffffff;
     }
-    .row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      align-items: end;
-    }
-    .row > label {
-      flex: 1 1 240px;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 16px;
-    }
+    .panel { display: none; }
+    .panel.active { display: grid; gap: 14px; }
     .stats {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
       gap: 10px;
     }
     .stat {
       background: #15191f;
       border: 1px solid #313844;
       border-radius: 6px;
+      padding: 11px;
+    }
+    .stat b { display: block; font-size: 19px; margin-bottom: 4px; }
+    .stat span { color: #aeb7c5; font-size: 12px; }
+    .status { min-height: 22px; color: #9fd1ff; }
+    .chat-shell {
+      height: min(62vh, 680px);
+      min-height: 420px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
       padding: 12px;
+      background: #15191f;
+      border: 1px solid #313844;
+      border-radius: 8px;
     }
-    .stat b {
-      display: block;
-      font-size: 20px;
-      margin-bottom: 4px;
+    .message {
+      max-width: 86%;
+      white-space: pre-wrap;
+      line-height: 1.45;
+      border: 1px solid #333b47;
+      border-radius: 8px;
+      padding: 10px 12px;
     }
-    .stat span {
+    .message .role {
       color: #aeb7c5;
       font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
     }
-    .status {
-      min-height: 22px;
-      color: #9fd1ff;
-    }
-    #messages {
-      min-height: 320px;
-      white-space: pre-wrap;
-    }
-    #prompt {
-      min-height: 120px;
-    }
+    .user { align-self: flex-end; background: #223454; border-color: #35527f; }
+    .assistant { align-self: flex-start; background: #20242b; }
+    .reasoning { color: #aeb7c5; border-style: dashed; }
+    .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: end; }
+    #chatInput { min-height: 82px; }
+    #rawMessages { min-height: 300px; white-space: pre-wrap; }
+    #rawPrompt { min-height: 120px; }
+    #system { min-height: 82px; }
     @media (max-width: 850px) {
-      body { padding: 14px; }
-      .grid { grid-template-columns: 1fr; }
+      body { padding: 12px; }
+      .grid, .composer { grid-template-columns: 1fr; }
+      .message { max-width: 100%; }
     }
   </style>
 </head>
@@ -130,22 +133,50 @@
         Max tokens
         <input id="maxTokens" type="number" min="1" max="8192" step="1" value="1024">
       </label>
-      <button id="sendBtn">Send</button>
-      <button id="clearBtn" class="secondary">Clear</button>
     </div>
     <p id="status" class="status"></p>
   </section>
 
-  <section class="grid">
+  <section class="tabs" aria-label="Tabs">
+    <button id="chatTab" class="tab active" type="button">Chat</button>
+    <button id="rawTab" class="tab" type="button">Raw Test</button>
+  </section>
+
+  <section id="chatPanel" class="panel active">
     <label>
       System prompt
       <textarea id="system">You are a concise local assistant. Answer directly. Do not include hidden reasoning or a thinking trace. Ask before taking risky actions.</textarea>
     </label>
-    <label>
-      User prompt
-      <textarea id="prompt">/no_think
+
+    <div id="chatMessages" class="chat-shell" aria-live="polite"></div>
+
+    <div class="composer">
+      <label>
+        Message
+        <textarea id="chatInput">/no_think
 Write a short plan for organizing a local llama.cpp tool launcher.</textarea>
-    </label>
+      </label>
+      <button id="streamBtn" type="button">Send</button>
+      <button id="stopBtn" class="secondary" type="button" disabled>Stop</button>
+    </div>
+  </section>
+
+  <section id="rawPanel" class="panel">
+    <div class="grid">
+      <label>
+        Raw prompt
+        <textarea id="rawPrompt">/no_think
+Write a short plan for organizing a local llama.cpp tool launcher.</textarea>
+      </label>
+      <label>
+        Conversation JSON result
+        <textarea id="rawMessages" readonly></textarea>
+      </label>
+    </div>
+    <div class="row">
+      <button id="rawSendBtn" type="button">Send Non-Streaming</button>
+      <button id="rawClearBtn" class="secondary" type="button">Clear Raw</button>
+    </div>
   </section>
 
   <section class="stats" aria-label="Stats">
@@ -154,54 +185,189 @@ Write a short plan for organizing a local llama.cpp tool launcher.</textarea>
     <div class="stat"><b id="speedStat">0 tok/s</b><span>generation speed</span></div>
     <div class="stat"><b id="charsStat">0</b><span>characters</span></div>
   </section>
-
-  <section>
-    <label>
-      Conversation
-      <textarea id="messages" readonly></textarea>
-    </label>
-  </section>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const messages = [];
+const chatHistory = [];
+const rawHistory = [];
+let abortController = null;
 
 function setStatus(text) {
   $("status").textContent = text;
-}
-
-function renderMessages() {
-  $("messages").value = messages.map((m) => `${m.role.toUpperCase()}\n${m.content}`).join("\n\n");
 }
 
 function roughTokens(text) {
   return Math.max(1, Math.round(text.length / 4));
 }
 
-async function sendMessage() {
-  const prompt = $("prompt").value.trim();
+function buildMessages(history, nextUserText) {
+  const messages = [];
+  const system = $("system").value.trim();
+  if (system) messages.push({ role: "system", content: system });
+  messages.push(...history);
+  if (nextUserText) messages.push({ role: "user", content: nextUserText });
+  return messages;
+}
+
+function updateStats(latencyMs, text, tokens = null) {
+  const tokenCount = tokens || roughTokens(text);
+  $("latencyStat").textContent = `${Math.round(latencyMs)} ms`;
+  $("tokensStat").textContent = `${tokenCount}`;
+  $("speedStat").textContent = `${(tokenCount / Math.max(latencyMs / 1000, 0.001)).toFixed(1)} tok/s`;
+  $("charsStat").textContent = `${text.length}`;
+}
+
+function addBubble(role, content = "", extraClass = "") {
+  const el = document.createElement("div");
+  el.className = `message ${role} ${extraClass}`.trim();
+  const roleEl = document.createElement("div");
+  roleEl.className = "role";
+  roleEl.textContent = role.toUpperCase();
+  const contentEl = document.createElement("div");
+  contentEl.textContent = content;
+  el.appendChild(roleEl);
+  el.appendChild(contentEl);
+  $("chatMessages").appendChild(el);
+  $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
+  return contentEl;
+}
+
+function clearChat() {
+  chatHistory.length = 0;
+  $("chatMessages").replaceChildren();
+  setStatus("Chat cleared.");
+}
+
+function parseSseChunk(buffer, onData) {
+  const events = buffer.split("\n\n");
+  const rest = events.pop() || "";
+  for (const event of events) {
+    for (const line of event.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const data = trimmed.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      onData(data);
+    }
+  }
+  return rest;
+}
+
+function extractDelta(jsonText) {
+  const parsed = JSON.parse(jsonText);
+  const delta = parsed.choices?.[0]?.delta || {};
+  return {
+    content: delta.content || "",
+    reasoning: delta.reasoning_content || "",
+    tokens: parsed.usage?.completion_tokens || null
+  };
+}
+
+async function sendStreamingMessage() {
+  const prompt = $("chatInput").value.trim();
   if (!prompt) {
-    setStatus("Enter a prompt first.");
+    setStatus("Enter a message first.");
     return;
   }
-  const system = $("system").value.trim();
-  const endpoint = $("endpoint").value.trim();
-  const bodyMessages = [];
-  if (system) bodyMessages.push({ role: "system", content: system });
-  bodyMessages.push(...messages);
-  bodyMessages.push({ role: "user", content: prompt });
 
-  $("sendBtn").disabled = true;
+  addBubble("user", prompt);
+  const assistantContent = addBubble("assistant", "");
+  let reasoningContent = null;
+  let answer = "";
+  let reasoning = "";
+  let seenFirstToken = false;
+  const t0 = performance.now();
+  abortController = new AbortController();
+  $("streamBtn").disabled = true;
+  $("stopBtn").disabled = false;
+  setStatus("Streaming...");
+
+  try {
+    const response = await fetch($("endpoint").value.trim(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: abortController.signal,
+      body: JSON.stringify({
+        model: $("model").value.trim() || "local-model",
+        messages: buildMessages(chatHistory, prompt),
+        temperature: Number($("temperature").value || 0.7),
+        max_tokens: Number($("maxTokens").value || 1024),
+        stream: true
+      })
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(text || `${response.status} ${response.statusText}`);
+    }
+    if (!response.body) throw new Error("Streaming response body is unavailable.");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = parseSseChunk(buffer, (data) => {
+        const delta = extractDelta(data);
+        if (delta.reasoning) {
+          reasoning += delta.reasoning;
+          if (!reasoningContent) reasoningContent = addBubble("assistant", "", "reasoning");
+          reasoningContent.textContent = reasoning;
+        }
+        if (delta.content) {
+          if (!seenFirstToken) {
+            seenFirstToken = true;
+            setStatus(`First token in ${Math.round(performance.now() - t0)} ms`);
+          }
+          answer += delta.content;
+          assistantContent.textContent = answer;
+          $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
+        }
+      });
+    }
+    const finalText = answer || reasoning;
+    chatHistory.push({ role: "user", content: prompt });
+    chatHistory.push({ role: "assistant", content: finalText });
+    $("chatInput").value = "";
+    updateStats(performance.now() - t0, finalText);
+    setStatus("Done.");
+  } catch (error) {
+    if (error.name === "AbortError") {
+      setStatus("Stopped.");
+      const finalText = answer || reasoning;
+      if (finalText) {
+        chatHistory.push({ role: "user", content: prompt });
+        chatHistory.push({ role: "assistant", content: finalText });
+      }
+    } else {
+      assistantContent.textContent = `Request failed: ${error.message}`;
+      setStatus(`Request failed: ${error.message}`);
+    }
+  } finally {
+    abortController = null;
+    $("streamBtn").disabled = false;
+    $("stopBtn").disabled = true;
+  }
+}
+
+async function sendRawMessage() {
+  const prompt = $("rawPrompt").value.trim();
+  if (!prompt) {
+    setStatus("Enter a raw prompt first.");
+    return;
+  }
+  $("rawSendBtn").disabled = true;
   setStatus("Generating...");
   const t0 = performance.now();
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch($("endpoint").value.trim(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: $("model").value.trim() || "local-model",
-        messages: bodyMessages,
+        messages: buildMessages(rawHistory, prompt),
         temperature: Number($("temperature").value || 0.7),
         max_tokens: Number($("maxTokens").value || 1024),
         stream: false
@@ -212,35 +378,43 @@ async function sendMessage() {
     const parsed = JSON.parse(text);
     const message = parsed.choices?.[0]?.message || {};
     const answer = message.content || message.reasoning_content || parsed.content || text;
-    const usageTokens = parsed.usage?.completion_tokens || roughTokens(answer);
-    const latencyMs = performance.now() - t0;
-    messages.push({ role: "user", content: prompt });
-    messages.push({ role: "assistant", content: answer });
-    $("prompt").value = "";
-    renderMessages();
-    $("latencyStat").textContent = `${Math.round(latencyMs)} ms`;
-    $("tokensStat").textContent = `${usageTokens}`;
-    $("speedStat").textContent = `${(usageTokens / Math.max(latencyMs / 1000, 0.001)).toFixed(1)} tok/s`;
-    $("charsStat").textContent = `${answer.length}`;
+    const tokens = parsed.usage?.completion_tokens || roughTokens(answer);
+    rawHistory.push({ role: "user", content: prompt });
+    rawHistory.push({ role: "assistant", content: answer });
+    $("rawMessages").value = JSON.stringify(parsed, null, 2);
+    updateStats(performance.now() - t0, answer, tokens);
     setStatus("Done.");
   } catch (error) {
     setStatus(`Request failed: ${error.message}`);
+    $("rawMessages").value = String(error);
   } finally {
-    $("sendBtn").disabled = false;
+    $("rawSendBtn").disabled = false;
   }
 }
 
-$("sendBtn").addEventListener("click", () => sendMessage());
-$("clearBtn").addEventListener("click", () => {
-  messages.length = 0;
-  renderMessages();
-  setStatus("Conversation cleared.");
+function setTab(name) {
+  const chat = name === "chat";
+  $("chatTab").classList.toggle("active", chat);
+  $("rawTab").classList.toggle("active", !chat);
+  $("chatPanel").classList.toggle("active", chat);
+  $("rawPanel").classList.toggle("active", !chat);
+}
+
+$("chatTab").addEventListener("click", () => setTab("chat"));
+$("rawTab").addEventListener("click", () => setTab("raw"));
+$("streamBtn").addEventListener("click", () => sendStreamingMessage());
+$("stopBtn").addEventListener("click", () => abortController?.abort());
+$("rawSendBtn").addEventListener("click", () => sendRawMessage());
+$("rawClearBtn").addEventListener("click", () => {
+  rawHistory.length = 0;
+  $("rawMessages").value = "";
+  setStatus("Raw history cleared.");
 });
-$("prompt").addEventListener("keydown", (event) => {
-  if (event.ctrlKey && event.key === "Enter") {
-    sendMessage();
-  }
+$("chatInput").addEventListener("keydown", (event) => {
+  if (event.ctrlKey && event.key === "Enter") sendStreamingMessage();
 });
+
+addBubble("assistant", "Local chat page ready. Start the llama.cpp server, then send a message.");
 </script>
 </body>
 </html>

@@ -22,6 +22,13 @@ downloads/
 failed_downloads.txt
 *.log
 
+# Bundled project local state
+bundled_projects/gpt4freeTest/.env
+bundled_projects/gpt4freeTest/cookies
+bundled_projects/gpt4freeTest/har_and_cookies/
+bundled_projects/gpt4freeTest/venv/
+bundled_projects/gpt4freeTest/__pycache__/
+
 # IDE / editor
 .idea/
 .vscode/
@@ -51,3 +58,5 @@ Desktop.ini
 
 # Keep actual source docs
 !README.md
+
+tasks/

@@ -26,9 +26,10 @@ from PyQt6.QtWidgets import (
 from app.plugin_base import ScriptPlugin
 
 
-DEFAULT_PROJECT_PATH = r"H:\Common\pythonProject\gpt4freeTest"
+_BUNDLED_PROJECT_PATH = Path(__file__).resolve().parents[3] / "bundled_projects" / "gpt4freeTest"
+DEFAULT_PROJECT_PATH = str(_BUNDLED_PROJECT_PATH)
 DEFAULT_COMMAND = "python server.py"
-DEFAULT_TRANSCRIPT_PAGE = r"H:\Common\pythonProject\gpt4freeTest\Transcript API test Page.html"
+DEFAULT_TRANSCRIPT_PAGE = str(_BUNDLED_PROJECT_PATH / "Transcript API test Page.html")
 DEFAULT_PORT = "8001"
 
 
@@ -50,6 +51,7 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self._settings_path = self._resolve_settings_path()
         settings = self._load_settings()
         self._root = Path(__file__).resolve().parents[3]
+        self._legacy_project_path = Path(r"H:\Common\pythonProject\gpt4freeTest")
 
         main_layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -58,8 +60,11 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.project_path_input = QLineEdit(settings.get("project_path", DEFAULT_PROJECT_PATH))
         browse_btn = QPushButton("Browse")
         browse_btn.clicked.connect(self._browse_project_path)
+        bundled_btn = QPushButton("Use Bundled")
+        bundled_btn.clicked.connect(self.use_bundled_project)
         path_row.addWidget(self.project_path_input, stretch=1)
         path_row.addWidget(browse_btn)
+        path_row.addWidget(bundled_btn)
         form.addRow("Project Path:", path_row)
 
         self.command_input = QLineEdit(settings.get("command", DEFAULT_COMMAND))
@@ -74,8 +79,11 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.transcript_page_input = QLineEdit(settings.get("transcript_page", DEFAULT_TRANSCRIPT_PAGE))
         transcript_browse_btn = QPushButton("Browse")
         transcript_browse_btn.clicked.connect(self._browse_transcript_page)
+        transcript_default_btn = QPushButton("Bundled Page")
+        transcript_default_btn.clicked.connect(self.use_bundled_project)
         transcript_row.addWidget(self.transcript_page_input, stretch=1)
         transcript_row.addWidget(transcript_browse_btn)
+        transcript_row.addWidget(transcript_default_btn)
         form.addRow("Transcript Test Page:", transcript_row)
 
         self.use_managed_venv = QCheckBox("Use managed virtualenv for this project")
@@ -132,6 +140,8 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         self.log_output.setPlaceholderText("Server stdout/stderr will appear here.")
         main_layout.addWidget(self.log_output, stretch=1)
 
+        self._migrate_legacy_settings_if_needed()
+
     def _resolve_settings_path(self) -> Path:
         settings_dir = Path(__file__).resolve().parents[3] / "app_data"
         settings_dir.mkdir(parents=True, exist_ok=True)
@@ -144,6 +154,17 @@ class Gpt4FreeServerLauncherWidget(QWidget):
             return json.loads(self._settings_path.read_text(encoding="utf-8"))
         except Exception:
             return {}
+
+    def _migrate_legacy_settings_if_needed(self) -> None:
+        current_path = Path(self.project_path_input.text().strip())
+        if current_path != self._legacy_project_path:
+            return
+        if not _BUNDLED_PROJECT_PATH.exists():
+            return
+
+        self.use_bundled_project()
+        self.log_output.append("> Migrated launcher path from legacy external project to bundled project")
+        self.status_label.setText("Status: Switched to bundled gpt4freeTest project")
 
     def _save_settings(self) -> None:
         payload = {
@@ -166,6 +187,11 @@ class Gpt4FreeServerLauncherWidget(QWidget):
         )
         if selected:
             self.project_path_input.setText(selected)
+
+    def use_bundled_project(self) -> None:
+        self.project_path_input.setText(str(_BUNDLED_PROJECT_PATH))
+        self.transcript_page_input.setText(str(_BUNDLED_PROJECT_PATH / "Transcript API test Page.html"))
+        self._save_settings()
 
     def _browse_transcript_page(self) -> None:
         selected, _ = QFileDialog.getOpenFileName(
