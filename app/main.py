@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QLineEdit,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -29,7 +30,7 @@ from PyQt6.QtWidgets import (
 
 from app.plugin_base import ScriptPlugin
 from app.plugin_loader import load_plugins
-from app.settings import AppSettings, SettingsStore
+from app.settings import AppSettings, SettingsStore, sync_project_env
 from app.style import available_themes, build_stylesheet
 
 
@@ -70,6 +71,20 @@ class SettingsDialog(QDialog):
         self.open_mode_combo.setCurrentText(settings.plugin_open_mode)
         grid.addWidget(self.open_mode_combo, 2, 1)
 
+        grid.addWidget(QLabel("OpenRouter Key"), 3, 0)
+        self.openrouter_key_input = QLineEdit()
+        self.openrouter_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openrouter_key_input.setText(settings.openrouter_api_key)
+        self.openrouter_key_input.setPlaceholderText("sk-or-...")
+        grid.addWidget(self.openrouter_key_input, 3, 1)
+
+        grid.addWidget(QLabel("Chutes Key"), 4, 0)
+        self.chutes_key_input = QLineEdit()
+        self.chutes_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.chutes_key_input.setText(settings.chutes_api_key)
+        self.chutes_key_input.setPlaceholderText("Enter Chutes API key")
+        grid.addWidget(self.chutes_key_input, 4, 1)
+
         layout.addLayout(grid)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -83,6 +98,8 @@ class SettingsDialog(QDialog):
             plugin_open_mode=self.open_mode_combo.currentText(),
             width=current.width,
             height=current.height,
+            openrouter_api_key=self.openrouter_key_input.text().strip(),
+            chutes_api_key=self.chutes_key_input.text().strip(),
         )
 
 
@@ -91,6 +108,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._settings_store = SettingsStore(self._settings_path())
         self._settings = self._settings_store.load()
+        sync_project_env(self._settings, self._bundled_gpt4free_project_path())
         self._active_plugin_widget: QWidget | None = None
         self._selected_plugin: ScriptPlugin | None = None
         self._syncing_selection = False
@@ -294,6 +312,7 @@ class MainWindow(QMainWindow):
         updated.height = self.height()
         self._settings = updated
         self._settings_store.save(self._settings)
+        sync_project_env(self._settings, self._bundled_gpt4free_project_path())
         self._apply_settings()
         self.catalog_tabs.setCurrentIndex(0 if self._settings.start_view == "classic" else 1)
 
@@ -301,6 +320,7 @@ class MainWindow(QMainWindow):
         self._settings.width = self.width()
         self._settings.height = self.height()
         self._settings_store.save(self._settings)
+        sync_project_env(self._settings, self._bundled_gpt4free_project_path())
         super().closeEvent(event)
 
     def _on_classic_row_changed(self, row: int) -> None:
@@ -362,6 +382,10 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _settings_path() -> Path:
         return Path(__file__).resolve().parents[1] / "app_data" / "ui_settings.json"
+
+    @staticmethod
+    def _bundled_gpt4free_project_path() -> Path:
+        return Path(__file__).resolve().parents[1] / "bundled_projects" / "gpt4freeTest"
 
 
 def main() -> int:

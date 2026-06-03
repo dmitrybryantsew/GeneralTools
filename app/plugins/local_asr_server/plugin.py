@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess
@@ -16,6 +19,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -68,8 +72,9 @@ TTS_MODEL_OPTIONS = {
 
 
 class LocalAsrServerWidget(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, mode: str = "asr") -> None:
         super().__init__()
+        self._mode = mode
         self._server_process = QProcess(self)
         self._server_process.readyReadStandardOutput.connect(self._append_server_stdout)
         self._server_process.readyReadStandardError.connect(self._append_server_stderr)
@@ -93,6 +98,7 @@ class LocalAsrServerWidget(QWidget):
 
         main_layout = QVBoxLayout(self)
         form = QFormLayout()
+        self._form = form
 
         project_row = QHBoxLayout()
         self.project_path_input = QLineEdit(settings.get("project_path", str(DEFAULT_PROJECT_PATH)))
@@ -151,12 +157,24 @@ class LocalAsrServerWidget(QWidget):
 
         audio_row = QHBoxLayout()
         self.audio_path_input = QLineEdit(settings.get("audio_path", ""))
-        self.audio_path_input.setPlaceholderText("WAV/MP3/M4A test file")
+        self.audio_path_input.setPlaceholderText("Audio/video test file")
         browse_audio_btn = QPushButton("Browse")
         browse_audio_btn.clicked.connect(self._browse_audio_path)
         audio_row.addWidget(self.audio_path_input, stretch=1)
         audio_row.addWidget(browse_audio_btn)
-        form.addRow("Test Audio:", audio_row)
+        form.addRow("Test Media:", audio_row)
+
+        media_range_row = QHBoxLayout()
+        self.media_start_input = QLineEdit(settings.get("media_start", ""))
+        self.media_start_input.setPlaceholderText("Start, e.g. 01:15:00")
+        self.media_duration_input = QLineEdit(settings.get("media_duration", ""))
+        self.media_duration_input.setPlaceholderText("Duration, e.g. 05:00")
+        self.media_chunk_seconds_input = QLineEdit(settings.get("media_chunk_seconds", "30"))
+        self.media_chunk_seconds_input.setPlaceholderText("Chunk seconds")
+        media_range_row.addWidget(self.media_start_input)
+        media_range_row.addWidget(self.media_duration_input)
+        media_range_row.addWidget(self.media_chunk_seconds_input)
+        form.addRow("Media Range:", media_range_row)
 
         self.download_tts_model_combo = QComboBox()
         for model_id, model in TTS_MODEL_OPTIONS.items():
@@ -233,6 +251,19 @@ class LocalAsrServerWidget(QWidget):
         self.cli_test_btn = QPushButton("Test via CLI")
         self.cli_test_btn.clicked.connect(self.transcribe_via_cli)
         button_row.addWidget(self.cli_test_btn)
+
+        self.chunk_server_test_btn = QPushButton("Chunk Media via Server")
+        self.chunk_server_test_btn.clicked.connect(self.transcribe_chunked_via_server)
+        button_row.addWidget(self.chunk_server_test_btn)
+
+        self.chunk_cli_test_btn = QPushButton("Chunk Media via CLI")
+        self.chunk_cli_test_btn.clicked.connect(self.transcribe_chunked_via_cli)
+        button_row.addWidget(self.chunk_cli_test_btn)
+
+        self.stop_task_btn = QPushButton("Stop Task")
+        self.stop_task_btn.setEnabled(False)
+        self.stop_task_btn.clicked.connect(self.stop_task)
+        button_row.addWidget(self.stop_task_btn)
         main_layout.addLayout(button_row)
 
         tts_button_row = QHBoxLayout()
@@ -276,7 +307,7 @@ class LocalAsrServerWidget(QWidget):
         self.open_server_btn.clicked.connect(self.open_server_url)
         tools_row.addWidget(self.open_server_btn)
 
-        self.open_mic_test_btn = QPushButton("Open Mic Test Page")
+        self.open_mic_test_btn = QPushButton("Open ASR Test Page")
         self.open_mic_test_btn.clicked.connect(self.open_mic_test_page)
         tools_row.addWidget(self.open_mic_test_btn)
 
@@ -293,12 +324,19 @@ class LocalAsrServerWidget(QWidget):
         self.status_label = QLabel("Status: Idle")
         main_layout.addWidget(self.status_label)
 
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        main_layout.addWidget(self.progress_bar)
+
         self.log_output = QTextEdit()
         self.log_output.setReadOnly(True)
         self.log_output.setPlaceholderText("CrispASR setup, server, and transcription output will appear here.")
         main_layout.addWidget(self.log_output, stretch=1)
         self.refresh_local_models()
         self.refresh_local_tts_models()
+        self._apply_mode_visibility()
 
     def _resolve_settings_path(self) -> Path:
         settings_dir = ROOT / "app_data"
@@ -341,6 +379,73 @@ class LocalAsrServerWidget(QWidget):
             normalized["extra_args"] = f"{normalized['extra_args']} --cors-origin *"
         return normalized
 
+    def _apply_mode_visibility(self) -> None:
+        is_tts = self._mode == "tts"
+        self.setWindowTitle("Local TTS Server" if is_tts else "Local ASR Server")
+        self.log_output.setPlaceholderText(
+            "CrispASR TTS setup and server output will appear here."
+            if is_tts
+            else "CrispASR ASR setup, server, and transcription output will appear here."
+        )
+        self.progress_bar.setVisible(not is_tts)
+
+        hidden_labels = (
+            ("Download Model", "Local Models", "Qwen3-ASR Model", "Server Port", "Server Args", "Test Media", "Media Range")
+            if is_tts
+            else ("Download TTS Model", "Local TTS Models", "Qwen3-TTS Model", "Qwen3-TTS Codec", "TTS Port", "TTS Server Args")
+        )
+        for row in range(self._form.rowCount()):
+            label_item = self._form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            label_widget = label_item.widget() if label_item is not None else None
+            label_text = label_widget.text().rstrip(":") if isinstance(label_widget, QLabel) else ""
+            should_hide = label_text in hidden_labels
+            self._set_form_row_visible(row, not should_hide)
+
+        for widget in (
+            self.download_model_btn,
+            self.start_btn,
+            self.stop_btn,
+            self.server_test_btn,
+            self.cli_test_btn,
+            self.chunk_server_test_btn,
+            self.chunk_cli_test_btn,
+            self.check_port_btn,
+            self.stop_port_owner_btn,
+            self.open_server_btn,
+            self.open_mic_test_btn,
+        ):
+            widget.setVisible(not is_tts)
+
+        for widget in (
+            self.download_tts_model_btn,
+            self.download_tts_codec_btn,
+            self.start_tts_btn,
+            self.stop_tts_btn,
+            self.open_tts_test_btn,
+            self.check_tts_port_btn,
+        ):
+            widget.setVisible(is_tts)
+
+    def _set_form_row_visible(self, row: int, visible: bool) -> None:
+        try:
+            self._form.setRowVisible(row, visible)
+            return
+        except AttributeError:
+            pass
+        for role in (QFormLayout.ItemRole.LabelRole, QFormLayout.ItemRole.FieldRole):
+            item = self._form.itemAt(row, role)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                widget.setVisible(visible)
+            layout = item.layout()
+            if layout is not None:
+                for index in range(layout.count()):
+                    nested = layout.itemAt(index).widget()
+                    if nested is not None:
+                        nested.setVisible(visible)
+
     def _save_settings(self) -> None:
         payload = {
             "project_path": self.project_path_input.text().strip(),
@@ -350,6 +455,9 @@ class LocalAsrServerWidget(QWidget):
             "use_vulkan": self.use_vulkan.isChecked(),
             "build_vulkan": self.build_vulkan.isChecked(),
             "audio_path": self.audio_path_input.text().strip(),
+            "media_start": self.media_start_input.text().strip(),
+            "media_duration": self.media_duration_input.text().strip(),
+            "media_chunk_seconds": self.media_chunk_seconds_input.text().strip(),
             "download_model": self.download_model_combo.currentData(),
             "tts_model_path": self.tts_model_path_input.text().strip(),
             "tts_codec_path": self.tts_codec_path_input.text().strip(),
@@ -380,6 +488,14 @@ class LocalAsrServerWidget(QWidget):
 
     def _audio_path(self) -> Path:
         return Path(self.audio_path_input.text().strip())
+
+    def _chunk_seconds(self) -> int | None:
+        raw = self.media_chunk_seconds_input.text().strip() or "30"
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        return value if 5 <= value <= 600 else None
 
     def _expected_port(self) -> int | None:
         raw = self.port_input.text().strip()
@@ -525,9 +641,12 @@ class LocalAsrServerWidget(QWidget):
     def _browse_audio_path(self) -> None:
         selected, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Test Audio",
+            "Select Test Media",
             self.audio_path_input.text().strip() or str(ROOT),
-            "Audio files (*.wav *.mp3 *.m4a *.flac *.ogg);;All files (*.*)",
+            (
+                "Media files (*.wav *.mp3 *.m4a *.flac *.ogg *.opus *.aac "
+                "*.mp4 *.mkv *.mov *.avi *.webm *.wmv *.flv *.mpeg *.mpg *.m4v);;All files (*.*)"
+            ),
         )
         if selected:
             self.audio_path_input.setText(selected)
@@ -958,6 +1077,109 @@ class LocalAsrServerWidget(QWidget):
             command = f"{self._vulkan_sdk_env_script()}{command}"
         self._start_task(command, f"> Transcribing via CLI: {self._audio_path()}")
 
+    def transcribe_chunked_via_server(self) -> None:
+        if not self._validate_chunked_task_ready(require_server=True):
+            return
+        port = self._expected_port()
+        assert port is not None
+        endpoint = f"http://127.0.0.1:{port}/v1/audio/transcriptions"
+        command = self._build_chunked_transcription_command(mode="server", endpoint=endpoint)
+        self._start_task(command, f"> Chunked media transcription via server: {self._audio_path()}")
+
+    def transcribe_chunked_via_cli(self) -> None:
+        if not self._validate_chunked_task_ready(require_server=False):
+            return
+        command = self._build_chunked_transcription_command(mode="cli", endpoint="")
+        self._start_task(command, f"> Chunked media transcription via CLI: {self._audio_path()}")
+
+    def _validate_chunked_task_ready(self, require_server: bool) -> bool:
+        if not self._validate_task_ready(require_server=require_server):
+            return False
+        if shutil.which("ffmpeg") is None:
+            QMessageBox.warning(self, "Missing ffmpeg", "ffmpeg was not found on PATH.")
+            return False
+        if self._chunk_seconds() is None:
+            QMessageBox.warning(self, "Invalid Chunk Size", "Chunk seconds must be an integer from 5 to 600.")
+            return False
+        return True
+
+    def _chunk_output_dir(self) -> Path:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        return ROOT / "app_data" / "asr_chunks" / timestamp
+
+    def _build_chunked_transcription_command(self, mode: str, endpoint: str) -> str:
+        chunk_dir = self._chunk_output_dir()
+        transcript_path = chunk_dir / "transcript.txt"
+        chunk_seconds = self._chunk_seconds()
+        assert chunk_seconds is not None
+        source = self._audio_path()
+        start_time = self.media_start_input.text().strip()
+        duration = self.media_duration_input.text().strip()
+
+        command_parts = [
+            "$ErrorActionPreference='Stop'; ",
+            f"$src={self._ps_quote(source)}; ",
+            f"$chunkDir={self._ps_quote(chunk_dir)}; ",
+            f"$transcript={self._ps_quote(transcript_path)}; ",
+            "New-Item -ItemType Directory -Force -Path $chunkDir | Out-Null; ",
+            "Remove-Item -LiteralPath $transcript -Force -ErrorAction SilentlyContinue; ",
+            "if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw 'ffmpeg was not found on PATH.' }; ",
+            "$pattern=Join-Path $chunkDir 'chunk_%04d.wav'; ",
+            "$ff=@('-y'); ",
+        ]
+        if start_time:
+            command_parts.append(f"$ff += @('-ss',{self._ps_quote(start_time)}); ")
+        command_parts.append("$ff += @('-i',$src); ")
+        if duration:
+            command_parts.append(f"$ff += @('-t',{self._ps_quote(duration)}); ")
+        command_parts.extend(
+            [
+                f"$ff += @('-vn','-ac','1','-ar','16000','-f','segment','-segment_time','{chunk_seconds}',"
+                "'-reset_timestamps','1',$pattern); ",
+                "Write-Output ('Preparing chunks in: {0}' -f $chunkDir); ",
+                "& ffmpeg @ff; ",
+                "if ($LASTEXITCODE -ne 0) { throw ('ffmpeg failed with exit code {0}' -f $LASTEXITCODE) }; ",
+                "$chunks=Get-ChildItem -LiteralPath $chunkDir -Filter 'chunk_*.wav' | Sort-Object Name; ",
+                "if (-not $chunks) { throw 'ffmpeg produced no chunks.' }; ",
+                "$total=$chunks.Count; $i=0; ",
+                "foreach ($chunk in $chunks) { ",
+                "$i++; ",
+                "Write-Output ('[{0}/{1}] Transcribing {2}' -f $i,$total,$chunk.Name); ",
+            ]
+        )
+
+        if mode == "server":
+            command_parts.extend(
+                [
+                    f"$response = curl.exe -sS --fail-with-body -F ('file=@' + $chunk.FullName) {endpoint}; ",
+                    "if ($LASTEXITCODE -ne 0) { throw ('curl failed with exit code {0}' -f $LASTEXITCODE) }; ",
+                ]
+            )
+        else:
+            exe = self._crispasr_cli_exe()
+            assert exe is not None
+            cli_command = (
+                f"& {self._ps_quote(exe)} {self._base_runtime_args()} "
+                f"-m {self._ps_quote(self._model_path())} -f $chunk.FullName"
+            )
+            if self.use_vulkan.isChecked():
+                cli_command = f"{self._vulkan_sdk_env_script()}{cli_command}"
+            command_parts.append(f"$response = ({cli_command} | Out-String); ")
+
+        command_parts.extend(
+            [
+                "$display=$response; ",
+                "try { $parsed=$response | ConvertFrom-Json; if ($parsed.text) { $display=$parsed.text } } catch { }; ",
+                "$block = \"`n### Chunk $i/$total - $($chunk.Name)`n$display`n\"; ",
+                "Write-Output $block; ",
+                "Add-Content -LiteralPath $transcript -Value $block -Encoding UTF8; ",
+                "Write-Output ('Progress: {0:P1}' -f ($i / [double]$total)); ",
+                "} ",
+                "Write-Output ('Chunked transcript saved to: {0}' -f $transcript); ",
+            ]
+        )
+        return "".join(command_parts)
+
     def _validate_task_ready(self, require_server: bool) -> bool:
         if self._task_process.state() != QProcess.ProcessState.NotRunning:
             QMessageBox.information(self, "Busy", "A setup or transcription task is already running.")
@@ -986,6 +1208,7 @@ class LocalAsrServerWidget(QWidget):
         self._save_settings()
         self.log_output.append(log_line)
         self.log_output.append(f"> Command: {command}")
+        self.progress_bar.setValue(0)
         working_dir = self._project_path() if self._project_path().exists() else ROOT
         self._task_process.setWorkingDirectory(str(working_dir))
         self._task_process.start(
@@ -994,6 +1217,19 @@ class LocalAsrServerWidget(QWidget):
         )
         if not self._task_process.waitForStarted(3000):
             QMessageBox.critical(self, "Start Failed", "Could not start task process.")
+
+    def stop_task(self) -> None:
+        if self._task_process.state() == QProcess.ProcessState.NotRunning:
+            return
+        pid = int(self._task_process.processId())
+        self.log_output.append(f"\n> Stop requested for task PID {pid}...")
+        self.status_label.setText("Status: Stopping task...")
+        if pid > 0:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False, capture_output=True, text=True)
+        self._task_process.kill()
+        self._task_process.waitForFinished(3000)
+        self.progress_bar.setValue(0)
+        self._refresh_buttons()
 
     def check_port_status(self) -> None:
         port = self._expected_port()
@@ -1132,6 +1368,14 @@ class LocalAsrServerWidget(QWidget):
         if text:
             self.log_output.moveCursor(QTextCursor.MoveOperation.End)
             self.log_output.insertPlainText(text)
+            self._update_progress_from_text(text)
+
+    def _update_progress_from_text(self, text: str) -> None:
+        matches = re.findall(r"Progress:\s*([0-9]+(?:\.[0-9]+)?)\s*%", text)
+        if not matches:
+            return
+        value = max(0, min(100, round(float(matches[-1]))))
+        self.progress_bar.setValue(value)
 
     def _on_server_state_changed(self, state: QProcess.ProcessState) -> None:
         if state == QProcess.ProcessState.NotRunning:
@@ -1193,6 +1437,9 @@ class LocalAsrServerWidget(QWidget):
         self.stop_btn.setEnabled((server_running or port_occupied) and not task_running)
         self.server_test_btn.setEnabled(server_running and not task_running)
         self.cli_test_btn.setEnabled(not task_running)
+        self.chunk_server_test_btn.setEnabled(server_running and not task_running)
+        self.chunk_cli_test_btn.setEnabled(not task_running)
+        self.stop_task_btn.setEnabled(task_running)
         self.check_port_btn.setEnabled(not task_running)
         self.stop_port_owner_btn.setEnabled(port_occupied and not task_running)
         self.download_tts_model_btn.setEnabled(not any_server_running and not task_running)
@@ -1214,5 +1461,5 @@ def get_plugin() -> ScriptPlugin:
             "Build and run CrispASR with the Qwen3-ASR Q8 GGUF model, expose an "
             "OpenAI-compatible transcription server, and test audio files directly."
         ),
-        create_widget=LocalAsrServerWidget,
+        create_widget=lambda: LocalAsrServerWidget(mode="asr"),
     )

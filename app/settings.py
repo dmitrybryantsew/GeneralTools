@@ -12,6 +12,8 @@ class AppSettings:
     plugin_open_mode: str = "embedded"
     width: int = 1180
     height: int = 760
+    openrouter_api_key: str = ""
+    chutes_api_key: str = ""
 
 
 class SettingsStore:
@@ -37,3 +39,17 @@ class SettingsStore:
             encoding="utf-8",
         )
 
+
+def sync_project_env(settings: AppSettings, project_root: Path) -> bool:
+    project_root.mkdir(parents=True, exist_ok=True)
+    env_path = project_root / ".env"
+    lines = [
+        f'OPENROUTER_API_KEY="{settings.openrouter_api_key}"',
+        f'CHUTES_API_KEY="{settings.chutes_api_key}"',
+        "",
+    ]
+    try:
+        env_path.write_text("\n".join(lines), encoding="utf-8")
+        return True
+    except OSError:
+        return False
