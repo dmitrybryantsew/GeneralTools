@@ -9,6 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QProcess
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (
+    QComboBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -83,6 +84,25 @@ PROXIES = [
         chat_endpoint="/v1/chat/completions",
     ),
 ]
+
+
+HERMES_PROVIDER_PRESETS = {
+    "qwen-free": {
+        "label": "Qwen Free",
+        "base_url": "http://localhost:3264/api",
+        "model": "qwen3-coder-plus",
+    },
+    "z-ai-free": {
+        "label": "Z.AI Free",
+        "base_url": "http://localhost:3266/api",
+        "model": "z-ai-free-chat",
+    },
+    "deepseek-free": {
+        "label": "DeepSeek Free",
+        "base_url": "http://localhost:9655/v1",
+        "model": "deepseek-chat",
+    },
+}
 
 
 class ProxyTab(QWidget):
@@ -491,6 +511,249 @@ class ProxyTab(QWidget):
                 button.setEnabled(not busy)
 
 
+class HermesTab(QWidget):
+    def __init__(self, settings: dict) -> None:
+        super().__init__()
+        self._process = QProcess(self)
+        self._process.readyReadStandardOutput.connect(self._append_stdout)
+        self._process.readyReadStandardError.connect(self._append_stderr)
+        self._process.stateChanged.connect(self._on_process_state_changed)
+        self._process.finished.connect(self._on_process_finished)
+
+        hermes_settings = settings.get("hermes", {})
+        default_root = Path(r"E:\agent coding\hermes-agent")
+        default_launcher = Path(r"E:\agent coding\LAUNCH_HERMES.ps1")
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.hermes_root_input = QLineEdit(hermes_settings.get("hermes_root", str(default_root)))
+        form.addRow("Hermes Root:", self.hermes_root_input)
+
+        self.launcher_input = QLineEdit(hermes_settings.get("launcher", str(default_launcher)))
+        form.addRow("Launcher:", self.launcher_input)
+
+        self.config_path_input = QLineEdit(
+            hermes_settings.get("config_path", str(default_root / ".hermes-home" / "config.yaml"))
+        )
+        form.addRow("Config:", self.config_path_input)
+
+        detected_provider, detected_model = self._read_current_config_defaults(Path(self.config_path_input.text().strip()))
+        self.provider_combo = QComboBox()
+        for provider_id, preset in HERMES_PROVIDER_PRESETS.items():
+            self.provider_combo.addItem(preset["label"], provider_id)
+        selected_provider = hermes_settings.get("provider", detected_provider or "qwen-free")
+        selected_index = self.provider_combo.findData(selected_provider)
+        self.provider_combo.setCurrentIndex(selected_index if selected_index >= 0 else 0)
+        self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+        form.addRow("Default Provider:", self.provider_combo)
+
+        fallback_provider = selected_provider if selected_provider in HERMES_PROVIDER_PRESETS else "qwen-free"
+        self.model_input = QLineEdit(hermes_settings.get("model", detected_model or HERMES_PROVIDER_PRESETS[fallback_provider]["model"]))
+        form.addRow("Default Model:", self.model_input)
+
+        layout.addLayout(form)
+
+        row1 = QHBoxLayout()
+        self.save_config_btn = QPushButton("Write Hermes Config")
+        self.save_config_btn.clicked.connect(self.write_hermes_config)
+        row1.addWidget(self.save_config_btn)
+
+        self.doctor_btn = QPushButton("Doctor")
+        self.doctor_btn.clicked.connect(self.run_doctor)
+        row1.addWidget(self.doctor_btn)
+
+        self.smoke_btn = QPushButton("Smoke Test")
+        self.smoke_btn.clicked.connect(self.run_smoke_test)
+        row1.addWidget(self.smoke_btn)
+
+        self.open_config_btn = QPushButton("Open Config")
+        self.open_config_btn.clicked.connect(self.open_config)
+        row1.addWidget(self.open_config_btn)
+
+        self.open_folder_btn = QPushButton("Open Hermes Folder")
+        self.open_folder_btn.clicked.connect(self.open_hermes_folder)
+        row1.addWidget(self.open_folder_btn)
+
+        clear_btn = QPushButton("Clear Logs")
+        clear_btn.clicked.connect(lambda: self.log_output.clear())
+        row1.addWidget(clear_btn)
+        row1.addStretch()
+        layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        self.prompt_input = QLineEdit(hermes_settings.get("smoke_prompt", "Reply with exactly: HERMES_TOOLBOX_OK"))
+        row2.addWidget(QLabel("Smoke Prompt:"))
+        row2.addWidget(self.prompt_input, stretch=1)
+        layout.addLayout(row2)
+
+        self.status_label = QLabel("Status: Idle")
+        layout.addWidget(self.status_label)
+
+        self.log_output = QTextEdit()
+        self.log_output.setReadOnly(True)
+        self.log_output.setPlaceholderText("Hermes config writes, doctor output, and smoke-test output appear here.")
+        layout.addWidget(self.log_output, stretch=1)
+
+    def settings_payload(self) -> dict:
+        return {
+            "hermes_root": self.hermes_root_input.text().strip(),
+            "launcher": self.launcher_input.text().strip(),
+            "config_path": self.config_path_input.text().strip(),
+            "provider": self.provider_combo.currentData(),
+            "model": self.model_input.text().strip(),
+            "smoke_prompt": self.prompt_input.text().strip(),
+        }
+
+    def _on_provider_changed(self) -> None:
+        provider = self.provider_combo.currentData()
+        preset = HERMES_PROVIDER_PRESETS.get(provider)
+        if preset:
+            self.model_input.setText(preset["model"])
+
+    @staticmethod
+    def _read_current_config_defaults(config_path: Path) -> tuple[str | None, str | None]:
+        if not config_path.exists():
+            return None, None
+        try:
+            text = config_path.read_text(encoding="utf-8")
+        except Exception:
+            return None, None
+        provider = None
+        model = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("provider:"):
+                raw = stripped.split(":", 1)[1].strip()
+                provider = raw.removeprefix("custom:")
+            elif stripped.startswith("default:"):
+                model = stripped.split(":", 1)[1].strip()
+            if provider and model:
+                break
+        return provider, model
+
+    @staticmethod
+    def _ps_quote(value: str | Path) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    def _config_yaml(self) -> str:
+        provider = self.provider_combo.currentData()
+        model = self.model_input.text().strip() or HERMES_PROVIDER_PRESETS[provider]["model"]
+        lines = [
+            "model:",
+            f"  provider: custom:{provider}",
+            f"  default: {model}",
+            "display:",
+            "  streaming: false",
+            "custom_providers:",
+        ]
+        for name, preset in HERMES_PROVIDER_PRESETS.items():
+            provider_model = model if name == provider else preset["model"]
+            lines.extend([
+                f"- name: {name}",
+                f"  base_url: {preset['base_url']}",
+                "  api_mode: chat_completions",
+                f"  model: {provider_model}",
+                "  api_key: dummy-key",
+            ])
+        lines.extend([
+            "onboarding:",
+            "  seen:",
+            "    tool_progress_prompt: true",
+            "",
+        ])
+        return "\n".join(lines)
+
+    def write_hermes_config(self) -> None:
+        config_path = Path(self.config_path_input.text().strip())
+        try:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            if config_path.exists():
+                backup = config_path.with_suffix(config_path.suffix + ".bak")
+                backup.write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
+                self.log_output.append(f"> Backed up existing config to {backup}")
+            config_path.write_text(self._config_yaml(), encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self, "Config Failed", f"Could not write Hermes config:\n{exc}")
+            return
+        self.status_label.setText("Status: Hermes config written")
+        self.log_output.append(f"> Wrote Hermes config: {config_path}")
+        self.log_output.append(f"> Default provider: custom:{self.provider_combo.currentData()}")
+
+    def run_doctor(self) -> None:
+        hermes_root = Path(self.hermes_root_input.text().strip())
+        doctor = hermes_root / "HERMES_DOCTOR.ps1"
+        if not doctor.exists():
+            QMessageBox.warning(self, "Missing Doctor", f"Doctor script not found:\n{doctor}")
+            return
+        self._run_command(f"& {self._ps_quote(doctor)}", hermes_root, "Run Hermes doctor")
+
+    def run_smoke_test(self) -> None:
+        launcher = Path(self.launcher_input.text().strip())
+        if not launcher.exists():
+            QMessageBox.warning(self, "Missing Launcher", f"Launcher not found:\n{launcher}")
+            return
+        prompt = self.prompt_input.text().strip() or "Reply with exactly: HERMES_TOOLBOX_OK"
+        command = f"& {self._ps_quote(launcher)} --ignore-rules -z {self._ps_quote(prompt)}"
+        self._run_command(command, launcher.parent, "Run Hermes smoke test")
+
+    def _run_command(self, command: str, working_dir: Path, label: str) -> None:
+        if self._process.state() != QProcess.ProcessState.NotRunning:
+            QMessageBox.warning(self, "Busy", "Wait for the current Hermes command to finish.")
+            return
+        self.log_output.append(f"> {label}")
+        self.log_output.append(f"> {command}")
+        self._process.setWorkingDirectory(str(working_dir))
+        self._process.start("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command])
+        if not self._process.waitForStarted(3000):
+            QMessageBox.critical(self, "Start Failed", f"Could not start: {label}")
+
+    def open_config(self) -> None:
+        path = Path(self.config_path_input.text().strip())
+        if not path.exists():
+            QMessageBox.warning(self, "Missing Config", f"Config not found:\n{path}")
+            return
+        os.startfile(str(path))
+
+    def open_hermes_folder(self) -> None:
+        path = Path(self.hermes_root_input.text().strip())
+        if not path.exists():
+            QMessageBox.warning(self, "Missing Folder", f"Hermes folder not found:\n{path}")
+            return
+        os.startfile(str(path))
+
+    def _append_stdout(self) -> None:
+        self._append_process_text(False)
+
+    def _append_stderr(self) -> None:
+        self._append_process_text(True)
+
+    def _append_process_text(self, stderr: bool = False) -> None:
+        raw = self._process.readAllStandardError() if stderr else self._process.readAllStandardOutput()
+        text = bytes(raw).decode(errors="replace")
+        if text:
+            self.log_output.moveCursor(QTextCursor.MoveOperation.End)
+            self.log_output.insertPlainText(text)
+
+    def _on_process_state_changed(self, state: QProcess.ProcessState) -> None:
+        if state == QProcess.ProcessState.NotRunning:
+            self.status_label.setText("Status: Idle")
+        elif state == QProcess.ProcessState.Starting:
+            self.status_label.setText("Status: Starting")
+        else:
+            self.status_label.setText("Status: Running")
+        self._refresh_buttons()
+
+    def _on_process_finished(self, exit_code: int, _exit_status) -> None:
+        self.log_output.append(f"\n> Hermes command finished with exit code {exit_code}")
+        self._refresh_buttons()
+
+    def _refresh_buttons(self) -> None:
+        running = self._process.state() != QProcess.ProcessState.NotRunning
+        for button in (self.save_config_btn, self.doctor_btn, self.smoke_btn, self.open_config_btn, self.open_folder_btn):
+            button.setEnabled(not running)
+
+
 class BrowserLlmProxyLauncherWidget(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -505,6 +768,9 @@ class BrowserLlmProxyLauncherWidget(QWidget):
             tab = ProxyTab(definition, self._settings)
             self._tabs.append(tab)
             self.tab_widget.addTab(tab, definition.title)
+
+        self.hermes_tab = HermesTab(self._settings)
+        self.tab_widget.addTab(self.hermes_tab, "Hermes Agent")
 
         save_row = QHBoxLayout()
         save_btn = QPushButton("Save Settings")
@@ -524,6 +790,7 @@ class BrowserLlmProxyLauncherWidget(QWidget):
     def save_settings(self) -> None:
         SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
         payload = {tab.definition.key: tab.settings_payload() for tab in self._tabs}
+        payload["hermes"] = self.hermes_tab.settings_payload()
         SETTINGS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         QMessageBox.information(self, "Saved", f"Settings saved to:\n{SETTINGS_PATH}")
 
