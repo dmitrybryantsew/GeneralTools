@@ -41,6 +41,8 @@ class ProxyDefinition:
     start_script: str
     auth_script: str
     chrome_auth_script: str | None = None
+    health_endpoint: str = "/health"
+    chat_endpoint: str = "/chat/completions"
 
 
 PROXIES = [
@@ -66,6 +68,19 @@ PROXIES = [
         start_script="START_PROXY.ps1",
         auth_script="AUTH_ZAI.ps1",
         chrome_auth_script="AUTH_ZAI_CHROME.ps1",
+    ),
+    ProxyDefinition(
+        key="deepseek",
+        title="DeepSeek Free Browser Proxy",
+        repo_url="https://github.com/dmitrybryantsew/FreeDeepseekAPI-AgentProxy.git",
+        folder_name="FreeDeepseekAPI",
+        default_port=9655,
+        base_url="http://127.0.0.1:9655",
+        model="deepseek-chat",
+        start_script="START_PROXY.ps1",
+        auth_script="AUTH_DEEPSEEK.ps1",
+        health_endpoint="/health",
+        chat_endpoint="/v1/chat/completions",
     ),
 ]
 
@@ -369,7 +384,7 @@ class ProxyTab(QWidget):
             return 0, str(exc)
 
     def check_health(self) -> None:
-        status, text = self._request_json("/health")
+        status, text = self._request_json(self.definition.health_endpoint)
         self.log_output.append(f"> Health status: {status}")
         self.log_output.append(text)
         self.status_label.setText("Health OK" if 200 <= status < 300 else "Health failed")
@@ -380,7 +395,7 @@ class ProxyTab(QWidget):
             "messages": [{"role": "user", "content": f"Reply with exactly: {self.definition.key.upper()}_PROXY_OK"}],
             "stream": False,
         }
-        status, text = self._request_json("/chat/completions", body)
+        status, text = self._request_json(self.definition.chat_endpoint, body)
         self.log_output.append(f"> Chat test status: {status}")
         self.log_output.append(text)
         self.status_label.setText("Chat test done" if 200 <= status < 300 else "Chat test failed")
@@ -406,7 +421,7 @@ class ProxyTab(QWidget):
             "tool_choice": "auto",
             "stream": False,
         }
-        status, text = self._request_json("/chat/completions", body)
+        status, text = self._request_json(self.definition.chat_endpoint, body)
         self.log_output.append(f"> Tool-call test status: {status}")
         self.log_output.append(text)
         self.status_label.setText("Tool-call test done" if 200 <= status < 300 else "Tool-call test failed")

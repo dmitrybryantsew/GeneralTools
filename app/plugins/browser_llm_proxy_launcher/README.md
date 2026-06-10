@@ -4,6 +4,7 @@ Tabbed launcher for browser-backed OpenAI-compatible proxy projects:
 
 - Qwen free browser proxy on `http://127.0.0.1:3264/api`
 - Z.AI free browser proxy on `http://127.0.0.1:3266/api`
+- DeepSeek free browser proxy on `http://127.0.0.1:9655`
 
 Each tab can:
 
