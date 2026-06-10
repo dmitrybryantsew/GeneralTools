@@ -4,6 +4,10 @@ PyQt GUI app that discovers script tools from `app/plugins/`, lists them, and su
 
 ## Included tool
 
+- Browser LLM Proxy Launcher: tabbed launcher for private Qwen and Z.AI browser-backed OpenAI-compatible proxies.
+  - Clone/pull each proxy repo, run 
+pm install, authenticate browser sessions, start/stop proxies, check health, and run chat/tool-call tests.
+  - Usage guide: pp/plugins/browser_llm_proxy_launcher/README.md.
 - `PDF Book Slicer`: choose a PDF and page range, then create:
   - `output/<bookName>/<start-end>/<bookName>_<start-end>.pdf`
   - Usage guide: `app/plugins/pdf_book_slicer/README.md`.
@@ -115,3 +119,4 @@ Build 7 collections from top-level numbered chapter bookmarks without reading th
 1. Create a folder under `app/plugins/<your_tool>/`.
 2. Add `plugin.py` with `get_plugin()` returning `ScriptPlugin`.
 3. Include a QWidget class for the tool UI.
+
