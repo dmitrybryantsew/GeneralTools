@@ -90,6 +90,11 @@ PROXIES = [
 
 
 HERMES_PROVIDER_PRESETS = {
+    "deepseek-free": {
+        "label": "DeepSeek Free",
+        "base_url": "http://localhost:9655/v1",
+        "model": "deepseek-chat",
+    },
     "qwen-free": {
         "label": "Qwen Free",
         "base_url": "http://localhost:3264/api",
@@ -99,11 +104,6 @@ HERMES_PROVIDER_PRESETS = {
         "label": "Z.AI Free",
         "base_url": "http://localhost:3266/api",
         "model": "z-ai-free-chat",
-    },
-    "deepseek-free": {
-        "label": "DeepSeek Free",
-        "base_url": "http://localhost:9655/v1",
-        "model": "deepseek-chat",
     },
 }
 
