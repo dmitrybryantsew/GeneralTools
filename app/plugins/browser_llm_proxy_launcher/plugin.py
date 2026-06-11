@@ -42,6 +42,7 @@ class ProxyDefinition:
     start_script: str
     auth_script: str
     chrome_auth_script: str | None = None
+    chrome_start_script: str | None = None
     health_endpoint: str = "/health"
     chat_endpoint: str = "/chat/completions"
 
@@ -57,6 +58,8 @@ PROXIES = [
         model="qwen3-coder-plus",
         start_script="START_PROXY.ps1",
         auth_script="AUTH_QWEN.ps1",
+        chrome_auth_script="OPEN_QWEN_CHROME.ps1",
+        chrome_start_script="START_PROXY_CHROME.ps1",
     ),
     ProxyDefinition(
         key="zai",
@@ -171,8 +174,13 @@ class ProxyTab(QWidget):
 
         row2 = QHBoxLayout()
         self.start_btn = QPushButton("Start Proxy")
-        self.start_btn.clicked.connect(self.start_proxy)
+        self.start_btn.clicked.connect(lambda: self.start_proxy())
         row2.addWidget(self.start_btn)
+
+        self.chrome_start_btn = QPushButton("Start Chrome/CDP Proxy")
+        self.chrome_start_btn.clicked.connect(lambda: self.start_proxy(self.definition.chrome_start_script))
+        self.chrome_start_btn.setEnabled(bool(self.definition.chrome_start_script))
+        row2.addWidget(self.chrome_start_btn)
 
         self.stop_btn = QPushButton("Stop Started Proxy")
         self.stop_btn.clicked.connect(self.stop_proxy)
@@ -312,12 +320,12 @@ class ProxyTab(QWidget):
         command = f"$ErrorActionPreference='Stop'; Set-Location -LiteralPath {self._ps_quote(project_path)}; & {self._ps_quote(script_path)}"
         self._run_task(command, f"Run {label}")
 
-    def start_proxy(self) -> None:
+    def start_proxy(self, start_script: str | None = None) -> None:
         if self._process.state() != QProcess.ProcessState.NotRunning:
             QMessageBox.information(self, "Already Running", "This proxy process is already running.")
             return
         project_path = self.project_path()
-        script_path = project_path / self.definition.start_script
+        script_path = project_path / (start_script or self.definition.start_script)
         if not script_path.exists():
             QMessageBox.warning(self, "Missing Script", f"Start script not found:\n{script_path}")
             return
@@ -493,6 +501,7 @@ class ProxyTab(QWidget):
         running = self._process.state() != QProcess.ProcessState.NotRunning
         busy = self._task_process.state() != QProcess.ProcessState.NotRunning
         self.start_btn.setEnabled(not running and not busy)
+        self.chrome_start_btn.setEnabled(bool(self.definition.chrome_start_script) and not running and not busy)
         self.stop_btn.setEnabled(running)
         for button in (
             self.clone_btn,
