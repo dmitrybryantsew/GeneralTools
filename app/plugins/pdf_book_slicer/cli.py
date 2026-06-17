@@ -9,6 +9,8 @@ from app.plugins.pdf_book_slicer.slicer import (
     default_output_root,
     export_outline,
     list_outline_entries,
+    split_pdf_to_paragraphs,
+    split_pdf_to_text_paragraphs,
     slice_outline_collections,
     slice_pdf_book,
 )
@@ -68,6 +70,32 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Preview matching outline slices or collection layout without writing PDFs",
     )
+    parser.add_argument(
+        "--split-paragraphs",
+        action="store_true",
+        help="Auto-split by PDF outline/bookmark metadata and write one file per item",
+    )
+    parser.add_argument(
+        "--raw-text-paragraphs",
+        action="store_true",
+        help="Use the old extracted-text blank-line heuristic; can create many files",
+    )
+    parser.add_argument(
+        "--paragraph-output-format",
+        choices=("pdf", "txt"),
+        default="pdf",
+        help="Format for --split-paragraphs output files",
+    )
+    parser.add_argument(
+        "--paragraph-min-chars",
+        type=int,
+        default=20,
+        help="Skip extracted paragraphs shorter than this many characters",
+    )
+    parser.add_argument(
+        "--obsidian-root",
+        help="Obsidian vault root; paragraph output goes to SplitPDFs/<bookName>",
+    )
     return parser
 
 
@@ -79,6 +107,42 @@ def main(argv: list[str] | None = None) -> int:
         pdf_path = Path(args.pdf_path)
         output_root = Path(args.output_root)
         output_path = Path(args.output_path) if args.output_path else None
+
+        if args.split_paragraphs or args.raw_text_paragraphs:
+            if output_path is not None:
+                parser.error("--output-path is not supported with --split-paragraphs")
+            paragraph_output_dir = None
+            if args.obsidian_root:
+                from app.plugins.pdf_book_slicer.slicer import safe_name
+
+                paragraph_output_dir = (
+                    Path(args.obsidian_root).expanduser().resolve()
+                    / "SplitPDFs"
+                    / safe_name(pdf_path.stem)
+                )
+            if args.raw_text_paragraphs:
+                result = split_pdf_to_text_paragraphs(
+                    pdf_path,
+                    output_root=output_root,
+                    output_dir=paragraph_output_dir,
+                    min_chars=args.paragraph_min_chars,
+                    output_format=args.paragraph_output_format,
+                )
+            else:
+                result = split_pdf_to_paragraphs(
+                    pdf_path,
+                    output_root=output_root,
+                    output_dir=paragraph_output_dir,
+                    outline_level=args.outline_level,
+                    output_format=args.paragraph_output_format,
+                )
+            print(f"Source: {result.source_path}")
+            print(f"Mode: {result.mode}")
+            print(f"Items: {result.paragraph_count}")
+            print(f"Format: {result.output_format}")
+            print(f"Output Dir: {result.output_dir}")
+            print(f"Manifest: {result.manifest_path}")
+            return 0
 
         if args.list_outline:
             entries = list_outline_entries(

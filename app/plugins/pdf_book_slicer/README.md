@@ -1,13 +1,15 @@
 # PDF Book Slicer
 
 Extracts selected page ranges from PDF books. The GUI handles simple page
-slicing, and the CLI also supports text export, embedded outline/bookmark
-listing, outline export, and grouped chapter collections.
+slicing, bookmark metadata splitting, and the CLI also supports text export, embedded
+outline/bookmark listing, outline export, and grouped chapter collections.
 
 This tool is useful for:
 
 - Cutting a chapter or page range from a larger PDF.
 - Exporting a PDF page range as `.pdf` or `.txt`.
+- Splitting PDFs by embedded outline/bookmark metadata.
+- Saving metadata split PDFs into an Obsidian vault under `SplitPDFs/<bookName>/`.
 - Listing embedded PDF bookmarks without scanning the whole book body.
 - Building multiple chapter collections from outline/bookmark metadata.
 
@@ -49,6 +51,20 @@ From the GeneralTools app:
 
 The GUI writes a PDF range using the default output shape above.
 
+To split a book into selected bookmark/metadata PDFs:
+
+1. Select the PDF.
+2. Click `Preprocess Bookmarks`.
+3. Check items in the bookmark tree.
+4. Optionally click `Check Top Level` to export one PDF per top-level entry.
+5. Optionally choose an Obsidian vault root.
+6. Keep `Save metadata split PDFs under SplitPDFs/<BookName>` checked to write into the vault.
+7. Click `Export Checked Bookmark Ranges`.
+
+Metadata split output includes an `index.md` manifest next to the generated files.
+If a checked item has children, the exported file covers the whole subtree.
+Checked descendants under a checked parent are ignored to avoid duplicate output.
+
 ## CLI Usage
 
 Run commands from the repository root:
@@ -79,6 +95,37 @@ Use a different output root while keeping the normal folder structure:
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.plugins.pdf_book_slicer.cli "C:\path\book.pdf" --start 10 --end 35 --output-root "D:\Exports"
+```
+
+Split by PDF outline/bookmark metadata:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.plugins.pdf_book_slicer.cli "C:\path\book.pdf" --split-paragraphs
+```
+
+Save bookmark split PDFs into an Obsidian vault:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.plugins.pdf_book_slicer.cli "C:\path\book.pdf" --split-paragraphs --obsidian-root "D:\ObsidianVault"
+```
+
+That writes files under:
+
+```text
+D:\ObsidianVault\SplitPDFs\<bookName>\
+```
+
+For LLM ingestion without PDFs, use text output:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.plugins.pdf_book_slicer.cli "C:\path\book.pdf" --split-paragraphs --paragraph-output-format txt
+```
+
+The raw extracted-text paragraph heuristic is still available, but it can create
+thousands of files if the PDF layout inserts many blank lines:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.plugins.pdf_book_slicer.cli "C:\path\book.pdf" --raw-text-paragraphs
 ```
 
 ## Outline And Bookmark Commands
@@ -156,4 +203,6 @@ output/<bookName>/outline_groups_<group-count>
 - PDF viewer page labels may differ from the actual page indexes used here.
 - Some PDFs have no embedded outline, so grouped outline slicing will not work.
 - Text export depends on extractable PDF text. Scanned PDFs may require OCR.
+- Automatic metadata splitting requires embedded PDF outline/bookmarks.
+- Raw text paragraph splitting depends on blank-line paragraph boundaries preserved by PDF text extraction.
 - `--output-format` supports `pdf` and `txt`.
