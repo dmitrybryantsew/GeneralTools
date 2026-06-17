@@ -39,20 +39,64 @@ TTS_TEST_PAGE = Path(__file__).resolve().parent / "tts_test.html"
 DEFAULT_PORT = "8002"
 DEFAULT_TTS_PORT = "8003"
 CRISPASR_REPO = "https://github.com/CrispStrobe/CrispASR"
-MODEL_REPO_BASE_URL = "https://huggingface.co/cstr/qwen3-asr-0.6b-GGUF/resolve/main"
 TTS_CODEC_URL = "https://huggingface.co/cstr/qwen3-tts-tokenizer-12hz-GGUF/resolve/main/qwen3-tts-tokenizer-12hz.gguf"
 MODEL_OPTIONS = {
-    "q8_0": {
-        "label": "Q8_0 - recommended quality, about 961 MB",
+    "qwen3_06b_q8_0": {
+        "label": "Qwen3-ASR 0.6B Q8_0 - ru/en, recommended quality, about 961 MB",
+        "backend": "qwen3",
+        "repo": "cstr/qwen3-asr-0.6b-GGUF",
         "filename": "qwen3-asr-0.6b-q8_0.gguf",
+        "language": "ru",
     },
-    "q4_k": {
-        "label": "Q4_K - smaller and faster, about 676 MB",
+    "qwen3_06b_q4_k": {
+        "label": "Qwen3-ASR 0.6B Q4_K - ru/en, smaller/faster, about 676 MB",
+        "backend": "qwen3",
+        "repo": "cstr/qwen3-asr-0.6b-GGUF",
         "filename": "qwen3-asr-0.6b-q4_k.gguf",
+        "language": "ru",
     },
-    "f16": {
-        "label": "F16 - largest, about 1.88 GB",
+    "qwen3_06b_f16": {
+        "label": "Qwen3-ASR 0.6B F16 - ru/en, largest, about 1.88 GB",
+        "backend": "qwen3",
+        "repo": "cstr/qwen3-asr-0.6b-GGUF",
         "filename": "qwen3-asr-0.6b-f16.gguf",
+        "language": "ru",
+    },
+    "qwen3_17b_q4_k": {
+        "label": "Qwen3-ASR 1.7B Q4_K - ru/en, higher quality, about 1.33 GB",
+        "backend": "qwen3-1.7b",
+        "repo": "cstr/qwen3-asr-1.7b-GGUF",
+        "filename": "qwen3-asr-1.7b-q4_k.gguf",
+        "language": "ru",
+    },
+    "voxtral4b_q4_k": {
+        "label": "Voxtral 4B Realtime Q4_K - en/ru, heavy, about 2.4 GB",
+        "backend": "voxtral4b",
+        "repo": "cstr/voxtral-mini-4b-realtime-GGUF",
+        "filename": "voxtral-mini-4b-realtime-q4_k.gguf",
+        "language": "auto",
+    },
+    "gemma4_e2b_q4_k": {
+        "label": "Gemma4 E2B Q4_K - 140+ langs incl. ru/en, very heavy, about 2.8 GB",
+        "backend": "gemma4-e2b",
+        "repo": "cstr/gemma4-e2b-it-GGUF",
+        "filename": "gemma4-e2b-it-q4_k.gguf",
+        "language": "auto",
+    },
+    "funasr_mlt_nano_q4_k": {
+        "label": "FunASR MLT Nano Q4_K - ru/en among 31 langs, about 897 MB",
+        "backend": "fun-asr-mlt-nano",
+        "repo": "cstr/funasr-mlt-nano-GGUF",
+        "filename": "funasr-mlt-nano-2512-q4_k.gguf",
+        "language": "ru",
+    },
+    "vibevoice_asr_q4_k": {
+        "label": "VibeVoice-ASR Q4_K - ru/en, diarization/timestamps, very heavy, about 5 GB",
+        "backend": "vibevoice",
+        "repo": "cstr/vibevoice-asr-GGUF",
+        "filename": "vibevoice-asr-q4_k.gguf",
+        "language": "auto",
+        "sample_rate": 24000,
     },
 }
 TTS_MODEL_OPTIONS = {
@@ -114,11 +158,11 @@ class LocalAsrServerWidget(QWidget):
         self.download_model_combo = QComboBox()
         for model_id, model in MODEL_OPTIONS.items():
             self.download_model_combo.addItem(model["label"], model_id)
-        selected_download_model = settings.get("download_model", "q8_0")
+        selected_download_model = settings.get("download_model", "qwen3_06b_q8_0")
         selected_index = self.download_model_combo.findData(selected_download_model)
         self.download_model_combo.setCurrentIndex(selected_index if selected_index >= 0 else 0)
         self.download_model_combo.currentIndexChanged.connect(self._on_download_model_changed)
-        form.addRow("Download Model:", self.download_model_combo)
+        form.addRow("ASR Preset:", self.download_model_combo)
 
         local_model_row = QHBoxLayout()
         self.local_model_combo = QComboBox()
@@ -135,7 +179,7 @@ class LocalAsrServerWidget(QWidget):
         browse_model_btn.clicked.connect(self._browse_model_path)
         model_row.addWidget(self.model_path_input, stretch=1)
         model_row.addWidget(browse_model_btn)
-        form.addRow("Qwen3-ASR Model:", model_row)
+        form.addRow("ASR Model:", model_row)
 
         self.port_input = QLineEdit(settings.get("port", DEFAULT_PORT))
         self.port_input.setPlaceholderText("ASR server port, default 8002 avoids gpt4free 8001")
@@ -175,6 +219,18 @@ class LocalAsrServerWidget(QWidget):
         media_range_row.addWidget(self.media_duration_input)
         media_range_row.addWidget(self.media_chunk_seconds_input)
         form.addRow("Media Range:", media_range_row)
+
+        self.media_silence_chunks = QCheckBox("Use silence-aware chunking")
+        self.media_silence_chunks.setChecked(settings.get("media_silence_chunks", False))
+        form.addRow("Smart Chunks:", self.media_silence_chunks)
+
+        self.media_silence_detector_combo = QComboBox()
+        self.media_silence_detector_combo.addItem("ffmpeg silencedetect", "ffmpeg")
+        self.media_silence_detector_combo.addItem("original jumpcutter-style", "jumpcutter")
+        selected_detector = settings.get("media_silence_detector", "ffmpeg")
+        selected_detector_index = self.media_silence_detector_combo.findData(selected_detector)
+        self.media_silence_detector_combo.setCurrentIndex(selected_detector_index if selected_detector_index >= 0 else 0)
+        form.addRow("Silence Detector:", self.media_silence_detector_combo)
 
         self.download_tts_model_combo = QComboBox()
         for model_id, model in TTS_MODEL_OPTIONS.items():
@@ -359,8 +415,15 @@ class LocalAsrServerWidget(QWidget):
             normalized["port"] = DEFAULT_PORT
         if normalized.get("model_path") in (None, ""):
             normalized["model_path"] = str(DEFAULT_MODEL_PATH)
+        legacy_model_map = {
+            "q8_0": "qwen3_06b_q8_0",
+            "q4_k": "qwen3_06b_q4_k",
+            "f16": "qwen3_06b_f16",
+        }
+        if normalized.get("download_model") in legacy_model_map:
+            normalized["download_model"] = legacy_model_map[normalized["download_model"]]
         if normalized.get("download_model") not in MODEL_OPTIONS:
-            normalized["download_model"] = "q8_0"
+            normalized["download_model"] = "qwen3_06b_q8_0"
         if normalized.get("tts_port") in (None, "", "8001", "8002", "8082"):
             normalized["tts_port"] = DEFAULT_TTS_PORT
         if normalized.get("tts_model_path") in (None, ""):
@@ -390,7 +453,17 @@ class LocalAsrServerWidget(QWidget):
         self.progress_bar.setVisible(not is_tts)
 
         hidden_labels = (
-            ("Download Model", "Local Models", "Qwen3-ASR Model", "Server Port", "Server Args", "Test Media", "Media Range")
+            (
+                "ASR Preset",
+                "Local Models",
+                "ASR Model",
+                "Server Port",
+                "Server Args",
+                "Test Media",
+                "Media Range",
+                "Smart Chunks",
+                "Silence Detector",
+            )
             if is_tts
             else ("Download TTS Model", "Local TTS Models", "Qwen3-TTS Model", "Qwen3-TTS Codec", "TTS Port", "TTS Server Args")
         )
@@ -458,6 +531,8 @@ class LocalAsrServerWidget(QWidget):
             "media_start": self.media_start_input.text().strip(),
             "media_duration": self.media_duration_input.text().strip(),
             "media_chunk_seconds": self.media_chunk_seconds_input.text().strip(),
+            "media_silence_chunks": self.media_silence_chunks.isChecked(),
+            "media_silence_detector": self.media_silence_detector_combo.currentData(),
             "download_model": self.download_model_combo.currentData(),
             "tts_model_path": self.tts_model_path_input.text().strip(),
             "tts_codec_path": self.tts_codec_path_input.text().strip(),
@@ -555,6 +630,60 @@ class LocalAsrServerWidget(QWidget):
         args = self.extra_args_input.text().strip()
         return args
 
+    def _build_asr_args_for_model(self, model: dict, existing_args: str | None = None) -> str:
+        args = existing_args if existing_args is not None else self.extra_args_input.text().strip()
+        if not args:
+            args = "--gpu-backend vulkan --cors-origin *"
+
+        backend = model.get("backend", "qwen3")
+        language = model.get("language", "auto")
+
+        if re.search(r"(^|\s)--backend\s+\S+", args):
+            args = re.sub(r"(^|\s)--backend\s+\S+", f" --backend {backend}", args).strip()
+        else:
+            args = f"--backend {backend} {args}".strip()
+
+        if re.search(r"(^|\s)(--language|-l)\s+\S+", args):
+            args = re.sub(r"(^|\s)(--language|-l)\s+\S+", f" --language {language}", args).strip()
+        else:
+            args = f"{args} --language {language}".strip()
+
+        if "--cors-origin" not in args:
+            args = f"{args} --cors-origin *".strip()
+        return args
+
+    def _infer_asr_model_from_path(self, path: Path | str) -> dict | None:
+        name = Path(path).name.lower()
+        for model in MODEL_OPTIONS.values():
+            if name == model["filename"].lower():
+                return model
+
+        patterns = (
+            ("qwen3-asr-1.7b", "qwen3-1.7b", "ru"),
+            ("qwen3-asr-0.6b", "qwen3", "ru"),
+            ("voxtral-mini-4b", "voxtral4b", "auto"),
+            ("gemma4-e2b", "gemma4-e2b", "auto"),
+            ("funasr-mlt-nano", "fun-asr-mlt-nano", "ru"),
+            ("vibevoice-asr", "vibevoice", "auto"),
+            ("sensevoice-small", "sensevoice", "auto"),
+        )
+        for needle, backend, language in patterns:
+            if needle in name:
+                result = {"backend": backend, "language": language}
+                if backend == "vibevoice":
+                    result["sample_rate"] = 24000
+                return result
+        return None
+
+    def _selected_asr_sample_rate(self) -> int:
+        inferred = self._infer_asr_model_from_path(self._model_path())
+        if inferred and inferred.get("sample_rate"):
+            return int(inferred["sample_rate"])
+        args = self._base_runtime_args().lower()
+        if re.search(r"(^|\s)--backend\s+vibevoice(\s|$)", args):
+            return 24000
+        return 16000
+
     def _native_guard_script(self) -> str:
         return (
             "function Invoke-Native { "
@@ -584,7 +713,7 @@ class LocalAsrServerWidget(QWidget):
 
     def _selected_download_model(self) -> dict:
         model_id = self.download_model_combo.currentData()
-        return MODEL_OPTIONS.get(model_id, MODEL_OPTIONS["q8_0"])
+        return MODEL_OPTIONS.get(model_id, MODEL_OPTIONS["qwen3_06b_q8_0"])
 
     def _download_model_path(self) -> Path:
         return self._models_dir() / self._selected_download_model()["filename"]
@@ -614,6 +743,9 @@ class LocalAsrServerWidget(QWidget):
         )
         if selected:
             self.model_path_input.setText(selected)
+            inferred = self._infer_asr_model_from_path(selected)
+            if inferred:
+                self.extra_args_input.setText(self._build_asr_args_for_model(inferred))
             self._save_settings()
 
     def _browse_tts_model_path(self) -> None:
@@ -654,6 +786,7 @@ class LocalAsrServerWidget(QWidget):
     def use_bundled_paths(self) -> None:
         self.project_path_input.setText(str(DEFAULT_PROJECT_PATH))
         self.port_input.setText(DEFAULT_PORT)
+        self.extra_args_input.setText(self._build_asr_args_for_model(self._selected_download_model()))
         self.model_path_input.setText(str(self._download_model_path()))
         self.tts_port_input.setText(DEFAULT_TTS_PORT)
         self.tts_model_path_input.setText(str(self._download_tts_model_path()))
@@ -664,14 +797,21 @@ class LocalAsrServerWidget(QWidget):
 
     def _on_download_model_changed(self) -> None:
         target_path = self._download_model_path()
-        if not self._model_path().exists():
+        selected = self._selected_download_model()
+        if not self._model_path().exists() or self._model_path().name.startswith(
+            ("qwen3-asr-", "voxtral-mini-4b-", "gemma4-e2b-", "funasr-mlt-", "vibevoice-asr-", "sensevoice-small-")
+        ):
             self.model_path_input.setText(str(target_path))
+        self.extra_args_input.setText(self._build_asr_args_for_model(selected))
         self._save_settings()
 
     def _on_local_model_selected(self) -> None:
         path = self.local_model_combo.currentData()
         if path:
             self.model_path_input.setText(path)
+            inferred = self._infer_asr_model_from_path(path)
+            if inferred:
+                self.extra_args_input.setText(self._build_asr_args_for_model(inferred))
             self._save_settings()
 
     def _on_download_tts_model_changed(self) -> None:
@@ -859,8 +999,9 @@ class LocalAsrServerWidget(QWidget):
 
         model = self._selected_download_model()
         target_path = self._download_model_path()
-        model_url = f"{MODEL_REPO_BASE_URL}/{model['filename']}"
+        model_url = f"https://huggingface.co/{model['repo']}/resolve/main/{model['filename']}"
         self.model_path_input.setText(str(target_path))
+        self.extra_args_input.setText(self._build_asr_args_for_model(model))
         self._save_settings()
 
         command = (
@@ -1115,6 +1256,9 @@ class LocalAsrServerWidget(QWidget):
         source = self._audio_path()
         start_time = self.media_start_input.text().strip()
         duration = self.media_duration_input.text().strip()
+        sample_rate = self._selected_asr_sample_rate()
+        use_silence_chunks = self.media_silence_chunks.isChecked()
+        silence_detector = self.media_silence_detector_combo.currentData() or "ffmpeg"
 
         command_parts = [
             "$ErrorActionPreference='Stop'; ",
@@ -1125,22 +1269,68 @@ class LocalAsrServerWidget(QWidget):
             "Remove-Item -LiteralPath $transcript -Force -ErrorAction SilentlyContinue; ",
             "if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw 'ffmpeg was not found on PATH.' }; ",
             "$pattern=Join-Path $chunkDir 'chunk_%04d.wav'; ",
-            "$ff=@('-y'); ",
         ]
-        if start_time:
-            command_parts.append(f"$ff += @('-ss',{self._ps_quote(start_time)}); ")
-        command_parts.append("$ff += @('-i',$src); ")
-        if duration:
-            command_parts.append(f"$ff += @('-t',{self._ps_quote(duration)}); ")
+        if use_silence_chunks:
+            plan_path = chunk_dir / "chunk_plan.json"
+            command_parts.extend(
+                [
+                    f"$env:PYTHONPATH={self._ps_quote(ROOT)}; ",
+                    "$planner=@('-m','app.plugins.silence_audio_chunker.cli',$src,"
+                    f"'--detector','{silence_detector}',"
+                    f"'--target-duration','{chunk_seconds}',"
+                    f"'--json-out',{self._ps_quote(plan_path)},"
+                    "'--split-dir',$chunkDir,"
+                    f"'--sample-rate','{sample_rate}'); ",
+                ]
+            )
+            if start_time or duration:
+                ranged_source = chunk_dir / "selected_range.wav"
+                command_parts.extend(
+                    [
+                        "$range=@('-y'); ",
+                    ]
+                )
+                if start_time:
+                    command_parts.append(f"$range += @('-ss',{self._ps_quote(start_time)}); ")
+                command_parts.append("$range += @('-i',$src); ")
+                if duration:
+                    command_parts.append(f"$range += @('-t',{self._ps_quote(duration)}); ")
+                command_parts.extend(
+                    [
+                        f"$range += @('-vn','-ac','1','-ar','{sample_rate}',{self._ps_quote(ranged_source)}); ",
+                        "Write-Output ('Preparing selected range for silence-aware chunking: {0}' -f $chunkDir); ",
+                        "& ffmpeg @range; ",
+                        "if ($LASTEXITCODE -ne 0) { throw ('ffmpeg range extraction failed with exit code {0}' -f $LASTEXITCODE) }; ",
+                        f"$planner[2]={self._ps_quote(ranged_source)}; ",
+                    ]
+                )
+            command_parts.extend(
+                [
+                    "Write-Output ('Preparing silence-aware chunks in: {0}' -f $chunkDir); ",
+                    "& python @planner; ",
+                    "if ($LASTEXITCODE -ne 0) { throw ('silence chunk planner failed with exit code {0}' -f $LASTEXITCODE) }; ",
+                ]
+            )
+        else:
+            command_parts.append("$ff=@('-y'); ")
+            if start_time:
+                command_parts.append(f"$ff += @('-ss',{self._ps_quote(start_time)}); ")
+            command_parts.append("$ff += @('-i',$src); ")
+            if duration:
+                command_parts.append(f"$ff += @('-t',{self._ps_quote(duration)}); ")
+            command_parts.extend(
+                [
+                    f"$ff += @('-vn','-ac','1','-ar','{sample_rate}','-f','segment','-segment_time','{chunk_seconds}',"
+                    "'-reset_timestamps','1',$pattern); ",
+                    f"Write-Output ('Preparing {sample_rate} Hz chunks in: {{0}}' -f $chunkDir); ",
+                    "& ffmpeg @ff; ",
+                    "if ($LASTEXITCODE -ne 0) { throw ('ffmpeg failed with exit code {0}' -f $LASTEXITCODE) }; ",
+                ]
+            )
         command_parts.extend(
             [
-                f"$ff += @('-vn','-ac','1','-ar','16000','-f','segment','-segment_time','{chunk_seconds}',"
-                "'-reset_timestamps','1',$pattern); ",
-                "Write-Output ('Preparing chunks in: {0}' -f $chunkDir); ",
-                "& ffmpeg @ff; ",
-                "if ($LASTEXITCODE -ne 0) { throw ('ffmpeg failed with exit code {0}' -f $LASTEXITCODE) }; ",
                 "$chunks=Get-ChildItem -LiteralPath $chunkDir -Filter 'chunk_*.wav' | Sort-Object Name; ",
-                "if (-not $chunks) { throw 'ffmpeg produced no chunks.' }; ",
+                "if (-not $chunks) { throw 'No chunks were produced.' }; ",
                 "$total=$chunks.Count; $i=0; ",
                 "foreach ($chunk in $chunks) { ",
                 "$i++; ",

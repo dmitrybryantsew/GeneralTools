@@ -23,6 +23,7 @@ failed_downloads.txt
 *.log
 
 # Bundled project local state
+bundled_projects/CrispASR/
 bundled_projects/gpt4freeTest/.env
 bundled_projects/gpt4freeTest/cookies
 bundled_projects/gpt4freeTest/har_and_cookies/

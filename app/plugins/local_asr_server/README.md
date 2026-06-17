@@ -1,6 +1,6 @@
 # Local ASR Server
 
-Builds and runs CrispASR with local Qwen3-ASR GGUF models. It can expose an
+Builds and runs CrispASR with local ASR GGUF models. It can expose an
 OpenAI-compatible transcription endpoint and run direct CLI transcription tests.
 
 Qwen3-TTS controls now live in the separate `Local TTS Server` tool. Both tools
@@ -71,7 +71,7 @@ From the GeneralTools app:
 2. Open `Local ASR Server`.
 3. Click `Check Requirements`.
 4. Click `Install/Build CrispASR` if `crispasr.exe` is missing.
-5. Choose an ASR model in `Download Model`.
+5. Choose an ASR model in `ASR Preset`.
 6. Click `Download Model` if the selected ASR GGUF file is missing.
 7. Confirm port, server args, GPU/Vulkan settings, and model path.
 8. Click `Start Server`.
@@ -79,6 +79,8 @@ From the GeneralTools app:
 10. For ffmpeg-based processing, choose a media file in `Test Media`, set
     optional `Media Range` fields, then use `Chunk Media via Server` or
     `Chunk Media via CLI`.
+11. Enable `Smart Chunks` to use silence-aware chunk timing instead of fixed
+    ffmpeg segment boundaries.
 
 `Media Range` fields:
 
@@ -86,25 +88,43 @@ From the GeneralTools app:
 - Duration: blank, seconds, `MM:SS`, or `HH:MM:SS`.
 - Chunk seconds: integer from 5 to 600.
 
+`Smart Chunks` calls the `Silence Audio Chunker` CLI internally. It detects
+silence, targets the requested chunk seconds, prefers nearby silence boundaries,
+combines small speech fragments where possible, and omits long silence gaps.
+`Silence Detector` selects either ffmpeg's `silencedetect` filter or the
+preserved original jumpcutter-style detector from the old video cutter project.
+
 The ffmpeg chunker writes 16 kHz mono WAV chunks and a combined transcript under:
 
 ```text
 app_data/asr_chunks/<timestamp>/
 ```
 
-## ASR Models
+## ASR Presets
 
-The ASR download dropdown supports:
+The ASR preset dropdown focuses on newer CrispASR backends whose bundled docs
+list Russian and English support:
 
-- `Q8_0`: recommended quality, about 961 MB.
-- `Q4_K`: smaller and faster, about 676 MB.
-- `F16`: largest, about 1.88 GB.
+- `Qwen3-ASR 0.6B`: Q8_0, Q4_K, and F16 variants.
+- `Qwen3-ASR 1.7B`: Q4_K variant.
+- `Voxtral 4B Realtime`: Q4_K variant.
+- `Gemma4 E2B`: Q4_K variant.
+- `FunASR MLT Nano`: Q4_K variant.
+- `VibeVoice-ASR`: Q4_K variant, heavy, includes diarization/timestamps.
 
-Downloads use:
+Changing the preset updates:
 
-```text
-https://huggingface.co/cstr/qwen3-asr-0.6b-GGUF/resolve/main
-```
+- the model download repository and filename;
+- the selected model path;
+- `--backend ...` in server/CLI args;
+- `--language ...` where the backend benefits from an explicit language;
+- ffmpeg chunk sample rate. Most presets use 16 kHz mono; VibeVoice-ASR uses
+  24 kHz mono.
+
+Manual GGUF selection still works. For known filename patterns such as
+`qwen3-asr-*`, `voxtral-mini-4b-*`, `gemma4-e2b-*`, `funasr-mlt-*`,
+`vibevoice-asr-*`, and `sensevoice-small-*`, the tool updates the backend args
+automatically.
 
 ## Build Requirements
 
@@ -138,7 +158,10 @@ Default ASR args:
 --backend qwen3 --gpu-backend vulkan --language ru --cors-origin *
 ```
 
-The saved settings currently use:
+Choosing an ASR preset rewrites the backend/language part of this field while
+keeping other options such as `--gpu-backend vulkan` and `--cors-origin *`.
+
+The saved settings may use:
 
 ```text
 --backend qwen3 --gpu-backend vulkan --language auto --cors-origin *
@@ -182,6 +205,8 @@ cd H:\Common\Python\GeneralTools\bundled_projects\CrispASR
 - Model downloads require network access and enough disk space.
 - Downloads use `curl.exe -L --fail --progress-bar -C -` and resume partial
   `.part` files.
+- Some presets are large. VibeVoice-ASR and Gemma4 E2B are much heavier than
+  Qwen3-ASR 0.6B or FunASR MLT Nano.
 - Building with Vulkan requires a working Vulkan SDK and compatible drivers.
 - Uncheck `Build Vulkan backend` for a CPU build when Vulkan SDK is missing.
 - Uncheck `Use Vulkan GPU backend` if the runtime Vulkan backend fails.
