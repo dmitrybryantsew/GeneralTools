@@ -14,6 +14,7 @@ class AppSettings:
     height: int = 760
     openrouter_api_key: str = ""
     chutes_api_key: str = ""
+    obsidian_database_root: str = ""
 
 
 class SettingsStore:

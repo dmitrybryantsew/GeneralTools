@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -48,7 +49,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: AppSettings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.resize(420, 240)
+        self.resize(520, 280)
 
         layout = QVBoxLayout(self)
         grid = QGridLayout()
@@ -85,6 +86,17 @@ class SettingsDialog(QDialog):
         self.chutes_key_input.setPlaceholderText("Enter Chutes API key")
         grid.addWidget(self.chutes_key_input, 4, 1)
 
+        grid.addWidget(QLabel("Obsidian Root"), 5, 0)
+        obsidian_layout = QHBoxLayout()
+        self.obsidian_root_input = QLineEdit()
+        self.obsidian_root_input.setText(settings.obsidian_database_root)
+        self.obsidian_root_input.setPlaceholderText("Path to Obsidian vault root")
+        obsidian_browse = QPushButton("Browse")
+        obsidian_browse.clicked.connect(self.select_obsidian_root)
+        obsidian_layout.addWidget(self.obsidian_root_input, stretch=1)
+        obsidian_layout.addWidget(obsidian_browse)
+        grid.addLayout(obsidian_layout, 5, 1)
+
         layout.addLayout(grid)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -100,7 +112,17 @@ class SettingsDialog(QDialog):
             height=current.height,
             openrouter_api_key=self.openrouter_key_input.text().strip(),
             chutes_api_key=self.chutes_key_input.text().strip(),
+            obsidian_database_root=self.obsidian_root_input.text().strip(),
         )
+
+    def select_obsidian_root(self) -> None:
+        selected_dir = QFileDialog.getExistingDirectory(
+            self,
+            "Select Obsidian Vault Root",
+            self.obsidian_root_input.text().strip() or str(Path.cwd()),
+        )
+        if selected_dir:
+            self.obsidian_root_input.setText(selected_dir)
 
 
 class MainWindow(QMainWindow):
