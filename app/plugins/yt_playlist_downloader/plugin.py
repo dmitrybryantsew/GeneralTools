@@ -76,6 +76,7 @@ FORMAT_OPTIONS = {
 KNOWN_NODE_LOCATIONS = (
     Path(r"C:\Program Files\nodejs\node.exe"),
     Path(r"C:\Program Files (x86)\nodejs\node.exe"),
+    Path(r"C:\nvm4w\nodejs\node.exe"),
 )
 
 LEGACY_YT_DLP_PATH = Path(r"H:\Common\pythonProject\gpt4freeTest\venv\Lib\site-packages")
@@ -227,16 +228,31 @@ def _selected_yt_dlp_details() -> tuple[str, Path | None]:
     return version_text, Path(module_file).resolve() if module_file else None
 
 
-def _build_ydl_base_options(log) -> dict:
+BROWSER_COOKIE_OPTIONS = {
+    "None": "",
+    "Firefox": "firefox",
+    "Chrome": "chrome",
+    "Edge": "edge",
+}
+
+
+def _build_cookie_tuple(browser_key: str, profile: str) -> tuple[str, ...] | None:
+    if not browser_key:
+        return None
+    profile = profile.strip()
+    if profile:
+        return (browser_key, profile)
+    return (browser_key,)
+
+
+def _build_ydl_base_options(log, cookie_tuple: tuple[str, ...] | None = None) -> dict:
     ydl_opts = {
         "compat_opts": ["no-youtube-unavailable-videos"],
-        "extractor_args": {
-            # Prefer clients that are less likely to hit YouTube's current
-            # token-gated web audio URLs.
-            "youtube": {"player_client": ["android_vr", "tv"]},
-        },
         "logger": LogEmitter(log),
     }
+
+    if cookie_tuple:
+        ydl_opts["cookiesfrombrowser"] = cookie_tuple
 
     node_runtime = _find_node_runtime()
     if node_runtime is not None:
@@ -267,6 +283,7 @@ def extract_playlist_info(
     playlist_url: str,
     log,
     cancel_event: threading.Event | None = None,
+    cookie_tuple: tuple[str, ...] | None = None,
 ) -> list[dict[str, str]]:
     yt_dlp = resolve_yt_dlp()
     if yt_dlp is None:
@@ -275,7 +292,7 @@ def extract_playlist_info(
     _ensure_not_cancelled(cancel_event)
     log(f"Extracting video information from playlist: {playlist_url}")
     ydl_opts = {
-        **_build_ydl_base_options(log),
+        **_build_ydl_base_options(log, cookie_tuple=cookie_tuple),
         "quiet": False,
         "no_warnings": False,
         "ignoreerrors": True,
@@ -333,6 +350,7 @@ def download_video(
     max_retries: int = 3,
     delay_between_retries: int = 5,
     cancel_event: threading.Event | None = None,
+    cookie_tuple: tuple[str, ...] | None = None,
 ) -> bool:
     yt_dlp = resolve_yt_dlp()
     if yt_dlp is None:
@@ -342,7 +360,7 @@ def download_video(
     video_url = video_info["url"]
     video_title = video_info["title"]
     video_id = video_info["id"]
-    sanitized_title = sanitize_filename(video_title)
+    sanitized_title = yt_dlp.utils.sanitize_filename(video_title or "unknown_title")
     format_config = FORMAT_OPTIONS[format_choice]
 
     log(f"Processing: {video_title} (ID: {video_id})")
@@ -357,12 +375,12 @@ def download_video(
         _ensure_not_cancelled(cancel_event)
 
     ydl_opts = {
-        **_build_ydl_base_options(log),
+        **_build_ydl_base_options(log, cookie_tuple=cookie_tuple),
         "format": format_config["format"],
         "outtmpl": str(output_dir / "%(title)s.%(ext)s"),
         "postprocessors": format_config["postprocessors"],
         "noplaylist": True,
-        "socket_timeout": 30,
+        "socket_timeout": 120,
         "retries": 10,
         "fragment_retries": 10,
         "skip_unavailable_fragments": True,
@@ -412,6 +430,7 @@ def handle_network_failures(
     cooldown_period: int = 60,
     max_retries: int = 3,
     cancel_event: threading.Event | None = None,
+    cookie_tuple: tuple[str, ...] | None = None,
 ) -> bool:
     for _ in range(max_attempts):
         success = download_video(
@@ -421,6 +440,7 @@ def handle_network_failures(
             format_choice=format_choice,
             max_retries=max_retries,
             cancel_event=cancel_event,
+            cookie_tuple=cookie_tuple,
         )
         if success:
             return True
@@ -444,6 +464,8 @@ class DownloadWorker(QThread):
         format_choice: str,
         max_retries: int,
         delay_between_downloads: int,
+        browser_key: str = "",
+        browser_profile: str = "",
     ) -> None:
         super().__init__()
         self.playlist_url = playlist_url
@@ -452,6 +474,7 @@ class DownloadWorker(QThread):
         self.max_retries = max_retries
         self.delay_between_downloads = delay_between_downloads
         self._cancel_event = threading.Event()
+        self._cookie_tuple = _build_cookie_tuple(browser_key, browser_profile)
 
     def run(self) -> None:
         try:
@@ -486,10 +509,18 @@ class DownloadWorker(QThread):
                 "which is less reliable for YouTube."
             )
 
+        if self._cookie_tuple:
+            self.log_message.emit(f"Using cookies from browser: {self._cookie_tuple[0]}")
+            if len(self._cookie_tuple) > 1:
+                self.log_message.emit(f"Using browser profile: {self._cookie_tuple[1]}")
+        else:
+            self.log_message.emit("Browser cookies disabled.")
+
         videos = extract_playlist_info(
             self.playlist_url,
             self.log_message.emit,
             cancel_event=self._cancel_event,
+            cookie_tuple=self._cookie_tuple,
         )
         if not videos:
             self.failed.emit("No videos found to download. Check the playlist URL.")
@@ -511,6 +542,7 @@ class DownloadWorker(QThread):
                     format_choice=self.format_choice,
                     max_retries=self.max_retries,
                     cancel_event=self._cancel_event,
+                    cookie_tuple=self._cookie_tuple,
                 )
                 if not success:
                     self.log_message.emit("Attempting extended recovery for this video...")
@@ -521,6 +553,7 @@ class DownloadWorker(QThread):
                         format_choice=self.format_choice,
                         max_retries=self.max_retries,
                         cancel_event=self._cancel_event,
+                        cookie_tuple=self._cookie_tuple,
                     )
 
                 if success:
@@ -591,6 +624,14 @@ class YtPlaylistDownloaderWidget(QWidget):
         self.delay_input.setRange(0, 120)
         self.delay_input.setValue(5)
         form.addRow("Delay Between Downloads:", self.delay_input)
+
+        self.browser_input = QComboBox()
+        self.browser_input.addItems(BROWSER_COOKIE_OPTIONS.keys())
+        form.addRow("Browser Cookies:", self.browser_input)
+
+        self.profile_input = QLineEdit()
+        self.profile_input.setPlaceholderText("Optional browser profile name/path")
+        form.addRow("Cookie Profile:", self.profile_input)
 
         main_layout.addLayout(form)
 
@@ -666,6 +707,8 @@ class YtPlaylistDownloaderWidget(QWidget):
             format_choice=self.format_input.currentText(),
             max_retries=self.max_retries_input.value(),
             delay_between_downloads=self.delay_input.value(),
+            browser_key=BROWSER_COOKIE_OPTIONS[self.browser_input.currentText()],
+            browser_profile=self.profile_input.text().strip(),
         )
         self._worker.log_message.connect(self.log_output.append)
         self._worker.completed.connect(self._on_completed)

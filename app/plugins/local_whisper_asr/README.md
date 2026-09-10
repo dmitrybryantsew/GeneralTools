@@ -41,11 +41,22 @@ For long jobs, chunks are sent to Whisper in batches by default:
 python -m app.plugins.local_whisper_asr.cli --resume-job "H:\Common\Python\GeneralTools\app_data\local_whisper_asr\20260603_183830" --batch-size 24
 ```
 
-If Whisper crashes on a batch, the tool retries that batch one chunk at a time
-and writes an empty marker transcript for chunks that still crash. Use
-`--no-skip-failed-chunks` to stop on the first failing batch instead. Use
-`--batch-size 0` to restore the original one-process call for all pending
-chunks.
+Silence-aware chunks now use the target duration as the default minimum aim, so
+the planner avoids ending chunks before 30 seconds unless the source/range is
+shorter or a long silence boundary forces a split. Fixed chunks merge the tail
+into the previous chunk instead of leaving a short final fragment.
+
+If Whisper crashes on a batch, the tool retries that batch one chunk at a time.
+Single chunk attempts use a watchdog timeout of `chunk audio duration * 6`, with
+a 30 second minimum, and retry up to 3 times before writing an empty marker
+transcript and continuing. Tune this with `--chunk-timeout-multiplier`,
+`--min-chunk-timeout`, and `--chunk-retries`. Use `--no-skip-failed-chunks` to
+stop on the first failing batch instead. Use `--batch-size 0` to restore the
+original one-process call for all pending chunks.
+
+The desktop tool persists its paths, chunk settings, and watchdog settings in
+`app_data/local_whisper_asr.json` when you start a transcription, list GPUs, or
+choose paths with Browse.
 
 ## Notes
 

@@ -60,6 +60,8 @@ def ffprobe_duration(source_path: Path) -> float:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode != 0:
@@ -90,6 +92,8 @@ def detect_silence(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode != 0:
@@ -139,6 +143,8 @@ def detect_silence_jumpcutter_style(
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if result.returncode != 0:
@@ -393,7 +399,7 @@ def split_chunks(
         if sample_rate > 0:
             command.extend(["-ar", str(sample_rate)])
         command.append(str(output_path))
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or f"ffmpeg split failed for {output_path}")
         outputs.append(output_path)

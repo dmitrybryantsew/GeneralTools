@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -113,12 +115,15 @@ def extract_range(source: Path, output_path: Path, start: float | None, duration
 def build_fixed_plan(source_path: Path, target_duration: float) -> ChunkPlan:
     duration = ffprobe_duration(source_path)
     chunks: list[TimeRange] = []
-    count = max(1, int(math.ceil(duration / target_duration)))
-    for index in range(count):
-        start = index * target_duration
-        end = min(duration, start + target_duration)
-        if end > start:
-            chunks.append(TimeRange(start, end))
+    cursor = 0.0
+    while duration - cursor > target_duration:
+        end = cursor + target_duration
+        if duration - end < target_duration:
+            break
+        chunks.append(TimeRange(cursor, end))
+        cursor = end
+    if duration > cursor:
+        chunks.append(TimeRange(cursor, duration))
     return ChunkPlan(source_path.resolve(), duration, [], chunks, chunks)
 
 
@@ -208,13 +213,19 @@ def batched(items: list[ChunkRecord], batch_size: int) -> list[list[ChunkRecord]
 
 
 def run_checked(command: list[str], message: str) -> None:
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"{message}: {detail}")
 
 
-def run_whisper(args: argparse.Namespace, chunks: list[ChunkRecord], job_dir: Path, label: str = "") -> int:
+def run_whisper(
+    args: argparse.Namespace,
+    chunks: list[ChunkRecord],
+    job_dir: Path,
+    label: str = "",
+    timeout_seconds: float | None = None,
+) -> tuple[int, bool]:
     exe = Path(args.exe).expanduser()
     model = Path(args.model).expanduser()
     if not exe.exists():
@@ -254,6 +265,8 @@ def run_whisper(args: argparse.Namespace, chunks: list[ChunkRecord], job_dir: Pa
     if label:
         print(f"Batch: {label}", flush=True)
     print(f"Debug log: {debug_path}", flush=True)
+    if timeout_seconds is not None:
+        print(f"Timeout: {timeout_seconds:.1f}s", flush=True)
     print("Starting Whisper process. Model should load once for this chunk batch.", flush=True)
 
     with debug_path.open("a", encoding="utf-8", errors="replace") as debug_file:
@@ -262,20 +275,85 @@ def run_whisper(args: argparse.Namespace, chunks: list[ChunkRecord], job_dir: Pa
         if label:
             debug_file.write(f"## {label}\n")
         debug_file.write(" ".join(_quote_for_log(part) for part in command) + "\n\n")
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
+        return run_process_with_watchdog(command, debug_file, timeout_seconds)
+
+
+def run_process_with_watchdog(command: list[str], debug_file, timeout_seconds: float | None) -> tuple[int, bool]:
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    assert process.stdout is not None
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read_stdout() -> None:
+        try:
+            for line in process.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    reader = threading.Thread(target=read_stdout, daemon=True)
+    reader.start()
+    started = time.monotonic()
+    stdout_done = False
+    timed_out = False
+
+    while True:
+        try:
+            line = lines.get(timeout=0.1)
+        except queue.Empty:
+            line = None
+        if line is None:
+            stdout_done = stdout_done or not reader.is_alive()
+        else:
             safe_print(line, end="")
             debug_file.write(line)
-        return process.wait()
+            debug_file.flush()
+
+        if (
+            timeout_seconds is not None
+            and not timed_out
+            and process.poll() is None
+            and time.monotonic() - started > timeout_seconds
+        ):
+            timed_out = True
+            message = f"\nWhisper timeout after {timeout_seconds:.1f}s; terminating process tree.\n"
+            safe_print(message, end="", stream=sys.stderr)
+            debug_file.write(message)
+            terminate_process_tree(process)
+
+        if process.poll() is not None and stdout_done:
+            break
+
+    while True:
+        try:
+            line = lines.get_nowait()
+        except queue.Empty:
+            break
+        if line is not None:
+            safe_print(line, end="")
+            debug_file.write(line)
+    return process.wait(), timed_out
+
+
+def terminate_process_tree(process: subprocess.Popen) -> None:
+    if sys.platform.startswith("win"):
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    else:
+        process.kill()
+
+
+def chunk_timeout_seconds(args: argparse.Namespace, chunks: list[ChunkRecord]) -> float | None:
+    if args.chunk_timeout_multiplier <= 0:
+        return None
+    total_duration = sum(max(0.0, record.duration) for record in chunks)
+    return max(args.min_chunk_timeout, total_duration * args.chunk_timeout_multiplier)
 
 
 def run_whisper_fault_tolerant(
@@ -289,22 +367,26 @@ def run_whisper_fault_tolerant(
     batches = batched(chunks, args.batch_size)
     failed: list[ChunkRecord] = []
     for batch_index, batch in enumerate(batches, start=1):
-        label = f"{batch_index}/{len(batches)} chunks {batch[0].index}-{batch[-1].index}"
-        exit_code = run_whisper(args, batch, job_dir, label=label)
-        if exit_code == 0:
+        if len(batch) == 1:
+            single_exit = retry_single_chunk(args, batch[0], job_dir)
+            if single_exit != 0:
+                mark_failed_chunk(batch[0], job_dir, single_exit)
+                failed.append(batch[0])
             emit_progress(count_finished_chunks(all_chunks), len(all_chunks))
             continue
-        safe_print(f"Whisper crashed/failed for batch {label} with exit code {exit_code}", stream=sys.stderr)
+
+        label = f"{batch_index}/{len(batches)} chunks {batch[0].index}-{batch[-1].index}"
+        timeout = chunk_timeout_seconds(args, batch)
+        exit_code, timed_out = run_whisper(args, batch, job_dir, label=label, timeout_seconds=timeout)
+        if exit_code == 0 and not timed_out:
+            emit_progress(count_finished_chunks(all_chunks), len(all_chunks))
+            continue
+        reason = "timed out" if timed_out else f"failed with exit code {exit_code}"
+        safe_print(f"Whisper crashed/failed for batch {label}: {reason}", stream=sys.stderr)
         if len(batch) == 1 or not args.skip_failed_chunks:
-            if len(batch) == 1 and args.skip_failed_chunks:
-                mark_failed_chunk(batch[0], job_dir, exit_code)
-                failed.append(batch[0])
-                emit_progress(count_finished_chunks(all_chunks), len(all_chunks))
-                continue
             return exit_code
         for record in batch:
-            single_label = f"retry single chunk {record.index}"
-            single_exit = run_whisper(args, [record], job_dir, label=single_label)
+            single_exit = retry_single_chunk(args, record, job_dir)
             if single_exit != 0:
                 mark_failed_chunk(record, job_dir, single_exit)
                 failed.append(record)
@@ -312,6 +394,21 @@ def run_whisper_fault_tolerant(
     if failed:
         safe_print(f"Skipped {len(failed)} failed chunk(s): {', '.join(str(item.index) for item in failed)}", stream=sys.stderr)
     return 0
+
+
+def retry_single_chunk(args: argparse.Namespace, record: ChunkRecord, job_dir: Path) -> int:
+    attempts = max(1, args.chunk_retries)
+    timeout = chunk_timeout_seconds(args, [record])
+    last_exit = 1
+    for attempt in range(1, attempts + 1):
+        label = f"chunk {record.index} attempt {attempt}/{attempts}"
+        exit_code, timed_out = run_whisper(args, [record], job_dir, label=label, timeout_seconds=timeout)
+        if exit_code == 0 and not timed_out:
+            return 0
+        last_exit = exit_code
+        reason = "timed out" if timed_out else f"exit code {exit_code}"
+        safe_print(f"Chunk {record.index} attempt {attempt}/{attempts} {reason}", stream=sys.stderr)
+    return last_exit
 
 
 def mark_failed_chunk(record: ChunkRecord, job_dir: Path, exit_code: int) -> None:
@@ -392,13 +489,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--magnitude-threshold-ratio", type=float, default=0.02)
     parser.add_argument("--failure-tolerance-ratio", type=float, default=0.1)
     parser.add_argument("--space-on-edges", type=float, default=0.1)
-    parser.add_argument("--min-ratio", type=float, default=0.7)
+    parser.add_argument("--min-ratio", type=float, default=1.0)
     parser.add_argument("--max-ratio", type=float, default=1.7)
     parser.add_argument("--max-kept-silence", type=float, default=4.0)
     parser.add_argument("--edge-keep", type=float, default=0.12)
     parser.add_argument("--threads", type=int, default=0, help="Whisper CPU thread count; 0 keeps executable default")
     parser.add_argument("--batch-size", type=int, default=24, help="Whisper chunk batch size; 0 uses one process for all pending chunks")
     parser.add_argument("--skip-failed-chunks", action=argparse.BooleanOptionalAction, default=True, help="Retry crashed batches per chunk and skip chunks that still fail")
+    parser.add_argument("--chunk-timeout-multiplier", type=float, default=6.0, help="Per-single-chunk timeout as chunk audio duration multiplied by this value; 0 disables")
+    parser.add_argument("--min-chunk-timeout", type=float, default=30.0, help="Minimum per-single-chunk timeout in seconds")
+    parser.add_argument("--chunk-retries", type=int, default=3, help="Single chunk retry attempts before skipping")
     parser.add_argument("--gpu", default="", help="Optional DirectCompute GPU adapter name")
     parser.add_argument("--prompt", default="", help="Initial prompt")
     parser.add_argument("--translate", action="store_true", help="Translate source language to English")
