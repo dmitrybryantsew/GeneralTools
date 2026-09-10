@@ -5,9 +5,8 @@ PyQt GUI app that discovers script tools from `app/plugins/`, lists them, and su
 ## Included tool
 
 - Browser LLM Proxy Launcher: tabbed launcher for private Qwen, Z.AI, and DeepSeek browser-backed OpenAI-compatible proxies plus Hermes Agent configuration.
-  - Clone/pull each proxy repo, run 
-pm install, authenticate browser sessions, start/stop proxies, check health, and run chat/tool-call tests.
-  - Usage guide: pp/plugins/browser_llm_proxy_launcher/README.md.
+  - Clone/pull each proxy repo, run `npm install`, authenticate browser sessions, start/stop proxies, check health, and run chat/tool-call tests.
+  - Usage guide: `app/plugins/browser_llm_proxy_launcher/README.md`.
 - `PDF Book Slicer`: choose a PDF and page range, then create:
   - `output/<bookName>/<start-end>/<bookName>_<start-end>.pdf`
   - Usage guide: `app/plugins/pdf_book_slicer/README.md`.
@@ -24,6 +23,14 @@ pm install, authenticate browser sessions, start/stop proxies, check health, and
   - Includes quick access to `Transcript API test Page.html` for YouTube transcript checks.
   - The project source is now vendored under `bundled_projects/gpt4freeTest`.
   - Usage guide: `app/plugins/gpt4free_server_launcher/README.md`.
+- `Obsidian Companion Server`: launch the Obsidian retrieval companion service
+  (the FastAPI scanner/indexer/tree-sitter chunker used by the Obsidian plugin
+  for external code/docs indexing on port 43110).
+  - Managed venv in `app_data/venvs/obsidian_companion_*`, allowlist state in
+    `app_data/companion-state`.
+  - The project source lives under `bundled_projects/obsidian_companion`
+    (single copy; moved from the plugin repo).
+  - Usage guide: `app/plugins/obsidian_companion_launcher/README.md`.
 - `Ascii Or Text To Image`: embedded wrapper around your external
   `E:\Programming\PythonProjects\AsciOrTextToImage` project, exposing its `create_*`
   generators directly inside the main app.
@@ -37,17 +44,31 @@ pm install, authenticate browser sessions, start/stop proxies, check health, and
 - `Local LLM Server`: run `llama-server` with a local GGUF model and expose an
   OpenAI-compatible chat endpoint with a bundled test page.
   - Usage guide: `app/plugins/local_llm_server/README.md`.
+- `Local Embedding Server`: run `llama-server` with a Qwen3-Embedding GGUF and
+  expose an OpenAI-compatible `/v1/embeddings` endpoint on port 8005 for the
+  Obsidian plugin's semantic search.
+  - Usage guide: `app/plugins/local_embedding_server/README.md`.
 - `Local ASR Server`: build/run CrispASR with local Qwen3-ASR GGUF models
   for OpenAI-compatible transcription endpoints and local file tests.
   - Usage guide: `app/plugins/local_asr_server/README.md`.
 - `Local TTS Server`: focused Qwen3-TTS server controls using the same
   bundled CrispASR project and shared model folder.
   - Usage guide: `app/plugins/local_tts_server/README.md`.
+- `Neural TTS Tester`: install and test Python TTS engines, currently Kokoro
+  TTS, Kokoro ONNX DirectML, and KittenTTS, and compare generated WAV output on this PC.
+  - Usage guide: `app/plugins/neural_tts_tester/README.md`.
 - `OpenRouter Audio Transcriber`: convert local audio or video files to text
   with `qwen/qwen3-asr-flash-2026-02-10`, using the OpenRouter key from Settings.
   - Optional start time and duration fields let you transcribe only a selected range.
   - Video input requires `ffmpeg` on PATH.
   - Usage guide: `app/plugins/openrouter_audio_transcriber/README.md`.
+- `Local Whisper ASR`: transcribe local audio/video with the Const-me Windows
+  Whisper executable, with ffmpeg chunking, silence-aware chunks, stop control,
+  resume-from-job, and batch retries. Also exposes a CLI.
+  - Usage guide: `app/plugins/local_whisper_asr/README.md`.
+- `Silence Audio Chunker`: detect silence in audio/video, create ASR-friendly
+  timing ranges, and optionally split to 16 kHz mono WAV chunks. Also exposes a CLI.
+  - Usage guide: `app/plugins/silence_audio_chunker/README.md`.
 - `YT Playlist Downloader`: download YouTube playlist or single-video audio to MP3
   with retry handling. Requires `ffmpeg` installed on PATH.
   - Usage guide: `app/plugins/yt_playlist_downloader/README.md`.

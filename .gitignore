@@ -29,6 +29,8 @@ bundled_projects/gpt4freeTest/cookies
 bundled_projects/gpt4freeTest/har_and_cookies/
 bundled_projects/gpt4freeTest/venv/
 bundled_projects/gpt4freeTest/__pycache__/
+# GGUF model binaries are too large for git
+bundled_projects/llm_models/
 
 # IDE / editor
 .idea/
@@ -59,5 +61,7 @@ Desktop.ini
 
 # Keep actual source docs
 !README.md
+# Companion requirements must stay tracked despite the *.txt rule above
+!bundled_projects/obsidian_companion/requirements.txt
 
 tasks/
