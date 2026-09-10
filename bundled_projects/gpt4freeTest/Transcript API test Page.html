@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube Transcript Tester</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            padding: 40px;
+            width: 100%;
+            max-width: 800px;
+            animation: slideIn 0.5s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .form-group {
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+            font-size: 1.1em;
+        }
+
+        input[type="text"], select {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: all 0.3s ease;
+            background: white;
+        }
+
+        input[type="text"]:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+            transform: translateY(-2px);
+        }
+
+        .language-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .fetch-btn {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            width: 100%;
+            margin: 20px 0;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .fetch-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        .fetch-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            color: #667eea;
+            font-style: italic;
+            margin: 20px 0;
+        }
+
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .result-section {
+            margin-top: 30px;
+        }
+
+        .video-info {
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        .video-info h3 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 1.3em;
+        }
+
+        .video-info p {
+            color: #666;
+            margin-bottom: 5px;
+            line-height: 1.4;
+        }
+
+        .transcript-output {
+            background: #f8f9fa;
+            border: 2px solid #e9ecef;
+            border-radius: 10px;
+            padding: 20px;
+            min-height: 200px;
+            font-family: 'Courier New', monospace;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            overflow-y: auto;
+            max-height: 400px;
+            color: #333;
+            display: none;
+        }
+
+        .status {
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            font-weight: 600;
+            display: none;
+        }
+
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .status.warning {
+            background: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeaa7;
+        }
+
+        .copy-btn {
+            background: #28a745;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 10px;
+            font-size: 14px;
+            transition: background 0.3s ease;
+        }
+
+        .copy-btn:hover {
+            background: #218838;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 20px;
+                margin: 10px;
+            }
+            
+            .language-row {
+                grid-template-columns: 1fr;
+            }
+            
+            h1 {
+                font-size: 2em;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎬 YouTube Transcript Tester</h1>
+        
+        <form id="transcriptForm">
+            <div class="form-group">
+                <label for="videoUrl">YouTube Video URL:</label>
+                <input type="text" id="videoUrl" name="videoUrl" placeholder="https://www.youtube.com/watch?v=..." required>
+            </div>
+            
+            <div class="language-row">
+                <div class="form-group">
+                    <label for="transcriptLanguage">Transcript Language:</label>
+                    <select id="transcriptLanguage" name="transcriptLanguage">
+                        <option value="en">English</option>
+                        <option value="ru">Russian</option>
+                        <option value="es">Spanish</option>
+                        <option value="fr">French</option>
+                        <option value="de">German</option>
+                        <option value="ja">Japanese</option>
+                        <option value="zh">Chinese</option>
+                        <option value="ko">Korean</option>
+                        <option value="it">Italian</option>
+                        <option value="pt">Portuguese</option>
+                    </select>
+                </div>
+                
+                <div class="form-group">
+                    <label for="outputLanguage">Output Language:</label>
+                    <select id="outputLanguage" name="outputLanguage">
+                        <option value="en">English</option>
+                        <option value="ru">Russian</option>
+                        <option value="es">Spanish</option>
+                        <option value="fr">French</option>
+                        <option value="de">German</option>
+                        <option value="ja">Japanese</option>
+                        <option value="zh">Chinese</option>
+                        <option value="ko">Korean</option>
+                        <option value="it">Italian</option>
+                        <option value="pt">Portuguese</option>
+                    </select>
+                </div>
+            </div>
+            
+            <button type="submit" class="fetch-btn" id="fetchBtn">
+                🎯 Fetch Transcript
+            </button>
+        </form>
+        
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p>Fetching transcript...</p>
+        </div>
+        
+        <div class="status" id="status"></div>
+        
+        <div class="result-section">
+            <div class="video-info" id="videoInfo">
+                <h3>📺 Video Information</h3>
+                <p><strong>Title:</strong> <span id="videoTitle"></span></p>
+                <p><strong>Channel:</strong> <span id="videoChannel"></span></p>
+                <p><strong>Duration:</strong> <span id="videoDuration"></span></p>
+                <p><strong>Views:</strong> <span id="videoViews"></span></p>
+            </div>
+            
+            <div class="transcript-output" id="transcriptOutput"></div>
+            <button class="copy-btn" id="copyBtn" style="display: none;">📋 Copy Transcript</button>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE_URL = 'http://localhost:8001';
+        
+        document.getElementById('transcriptForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const videoUrl = document.getElementById('videoUrl').value;
+            const transcriptLanguage = document.getElementById('transcriptLanguage').value;
+            const outputLanguage = document.getElementById('outputLanguage').value;
+            
+            if (!videoUrl) {
+                showStatus('Please enter a video URL', 'error');
+                return;
+            }
+            
+            // Show loading state
+            setLoadingState(true);
+            hideResults();
+            
+            try {
+                const response = await fetch(`${API_BASE_URL}/get-transcript`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        video_url: videoUrl,
+                        transcript_language: transcriptLanguage,
+                        output_language: outputLanguage
+                    })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                // Show video information
+                displayVideoInfo(data.video_data);
+                
+                // Show transcript
+                displayTranscript(data.transcript, data.transcript_available);
+                
+                if (data.transcript_available) {
+                    showStatus('✅ Transcript fetched successfully!', 'success');
+                } else {
+                    showStatus('⚠️ Transcript not available for this video', 'warning');
+                }
+                
+            } catch (error) {
+                console.error('Error:', error);
+                showStatus(`❌ Error: ${error.message}`, 'error');
+            } finally {
+                setLoadingState(false);
+            }
+        });
+        
+        function setLoadingState(isLoading) {
+            const fetchBtn = document.getElementById('fetchBtn');
+            const loading = document.getElementById('loading');
+            
+            if (isLoading) {
+                fetchBtn.disabled = true;
+                fetchBtn.textContent = '⏳ Loading...';
+                loading.style.display = 'block';
+            } else {
+                fetchBtn.disabled = false;
+                fetchBtn.textContent = '🎯 Fetch Transcript';
+                loading.style.display = 'none';
+            }
+        }
+        
+        function showStatus(message, type) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = `status ${type}`;
+            status.style.display = 'block';
+            
+            // Auto-hide success messages after 5 seconds
+            if (type === 'success') {
+                setTimeout(() => {
+                    status.style.display = 'none';
+                }, 5000);
+            }
+        }
+        
+        function displayVideoInfo(videoData) {
+            const videoInfo = document.getElementById('videoInfo');
+            
+            document.getElementById('videoTitle').textContent = videoData.title || 'Unknown';
+            document.getElementById('videoChannel').textContent = videoData.channel || 'Unknown';
+            document.getElementById('videoDuration').textContent = formatDuration(videoData.duration);
+            document.getElementById('videoViews').textContent = formatViews(videoData.view_count);
+            
+            videoInfo.style.display = 'block';
+        }
+        
+        function displayTranscript(transcript, isAvailable) {
+            const transcriptOutput = document.getElementById('transcriptOutput');
+            const copyBtn = document.getElementById('copyBtn');
+            
+            if (isAvailable && transcript) {
+                transcriptOutput.textContent = transcript;
+                transcriptOutput.style.display = 'block';
+                copyBtn.style.display = 'inline-block';
+            } else {
+                transcriptOutput.textContent = transcript || 'No transcript available';
+                transcriptOutput.style.display = 'block';
+                copyBtn.style.display = 'none';
+            }
+        }
+        
+        function hideResults() {
+            document.getElementById('videoInfo').style.display = 'none';
+            document.getElementById('transcriptOutput').style.display = 'none';
+            document.getElementById('copyBtn').style.display = 'none';
+            document.getElementById('status').style.display = 'none';
+        }
+        
+        function formatDuration(seconds) {
+            if (!seconds) return 'Unknown';
+            const hours = Math.floor(seconds / 3600);
+            const minutes = Math.floor((seconds % 3600) / 60);
+            const secs = seconds % 60;
+            
+            if (hours > 0) {
+                return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            } else {
+                return `${minutes}:${secs.toString().padStart(2, '0')}`;
+            }
+        }
+        
+        function formatViews(views) {
+            if (!views) return 'Unknown';
+            if (views >= 1000000) {
+                return `${(views / 1000000).toFixed(1)}M`;
+            } else if (views >= 1000) {
+                return `${(views / 1000).toFixed(1)}K`;
+            } else {
+                return views.toString();
+            }
+        }
+        
+        // Copy transcript functionality
+        document.getElementById('copyBtn').addEventListener('click', async () => {
+            const transcriptText = document.getElementById('transcriptOutput').textContent;
+            try {
+                await navigator.clipboard.writeText(transcriptText);
+                const copyBtn = document.getElementById('copyBtn');
+                const originalText = copyBtn.textContent;
+                copyBtn.textContent = '✅ Copied!';
+                setTimeout(() => {
+                    copyBtn.textContent = originalText;
+                }, 2000);
+            } catch (err) {
+                console.error('Failed to copy: ', err);
+                showStatus('Failed to copy transcript', 'error');
+            }
+        });
+        
+        // Auto-fill example URL for testing
+        document.addEventListener('DOMContentLoaded', () => {
+            const videoUrlInput = document.getElementById('videoUrl');
+            if (!videoUrlInput.value) {
+                // You can uncomment this line to auto-fill with an example URL
+                // videoUrlInput.value = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+            }
+        });
+    </script>
+</body>
+</html>
