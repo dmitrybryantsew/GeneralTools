@@ -16,6 +16,7 @@ from __future__ import annotations
 import sys
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from .allowlist import (
@@ -35,12 +36,36 @@ from .config import (
 )
 from .git_info import get_git_info
 from .indexer import index_files
+from .pdf_reader import (
+    build_chapter_ranges,
+    extract_pages,
+    get_page_count,
+    list_pdfs,
+    split_pages_into_paragraphs,
+)
 from .scanner import scan_source_root
 
 app = FastAPI(
     title="Obsidian Retrieval Companion",
     version=PROTOCOL_VERSION,
     description="Local companion service for external source indexing. Loopback only.",
+)
+
+# The Obsidian plugin's renderer runs on the app://obsidian.md origin, so
+# cross-origin fetches need explicit CORS headers. Restrict to the Obsidian
+# electron origins (plus localhost for ad-hoc dev testing); the service is
+# loopback-only anyway, so this does not widen the attack surface.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "app://obsidian.md",
+        "app://obsidian.md/index.html",
+        "https://obsidian.md",
+        "http://localhost",
+        "http://127.0.0.1",
+    ],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
 )
 
 
@@ -77,6 +102,17 @@ class AllowlistRemoveRequest(BaseModel):
     id: str
 
 
+class PdfPathRequest(BaseModel):
+    path: str
+
+
+class PdfTextRequest(BaseModel):
+    path: str
+    startPage: int
+    endPage: int
+    withParagraphs: bool = False
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -88,7 +124,7 @@ async def status() -> dict:
     return {
         "running": True,
         "version": PROTOCOL_VERSION,
-        "capabilities": ["scan", "git-info", "index", "allowlist"],
+        "capabilities": ["scan", "git-info", "index", "allowlist", "pdf"],
         "allowlistSize": len(roots),
         "defaultIncludeGlobs": DEFAULT_INCLUDE_GLOBS,
         "defaultExcludeGlobs": DEFAULT_EXCLUDE_GLOBS,
@@ -200,6 +236,86 @@ async def source_index(req: IndexRequest) -> dict:
         max_file_bytes=req.maxFileBytes,
     )
     return result.to_dict()
+
+
+# ---------------------------------------------------------------------------
+# PDF endpoints (books outside the vault)
+# ---------------------------------------------------------------------------
+
+def _assert_pdf_allowed(path: str) -> None:
+    try:
+        assert_allowed(path)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@app.post("/pdf/list")
+async def pdf_list(req: PdfPathRequest) -> dict:
+    """List PDF files under an allowlisted root (newest first)."""
+    _assert_pdf_allowed(req.path)
+    try:
+        files = list_pdfs(req.path)
+    except NotADirectoryError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"root": req.path, "files": files}
+
+
+@app.post("/pdf/info")
+async def pdf_info(req: PdfPathRequest) -> dict:
+    """Return page count and outline-derived chapter ranges for a PDF."""
+    _assert_pdf_allowed(req.path)
+    try:
+        page_count = get_page_count(req.path)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    chapters = build_chapter_ranges(req.path)
+    return {
+        "path": req.path,
+        "pageCount": page_count,
+        "hasOutline": len(chapters) > 0,
+        "chapters": [
+            {
+                "title": c.title,
+                "level": c.level,
+                "startPage": c.start_page,
+                "endPage": c.end_page,
+            }
+            for c in chapters
+        ],
+    }
+
+
+@app.post("/pdf/text")
+async def pdf_text(req: PdfTextRequest) -> dict:
+    """Extract text for a 1-based inclusive page range of an allowlisted PDF.
+
+    Optionally splits page text into paragraphs (page + paragraphIndex).
+    """
+    _assert_pdf_allowed(req.path)
+    try:
+        if req.withParagraphs:
+            paragraphs = split_pages_into_paragraphs(
+                req.path,
+                start_page=req.startPage,
+                end_page=req.endPage,
+            )
+            return {"path": req.path, "paragraphs": paragraphs}
+        pages = extract_pages(
+            req.path,
+            start_page=req.startPage,
+            end_page=req.endPage,
+        )
+        return {
+            "path": req.path,
+            "pages": [{"page": p.page_number, "text": p.text} for p in pages],
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 def main() -> None:

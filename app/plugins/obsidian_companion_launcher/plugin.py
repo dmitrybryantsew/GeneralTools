@@ -98,6 +98,10 @@ class ObsidianCompanionLauncherWidget(QWidget):
         self.check_port_btn.clicked.connect(self.check_port_status)
         button_row.addWidget(self.check_port_btn)
 
+        self.stop_port_owner_btn = QPushButton("Stop Port Owner")
+        self.stop_port_owner_btn.clicked.connect(self.stop_port_owner)
+        button_row.addWidget(self.stop_port_owner_btn)
+
         self.health_btn = QPushButton("Health Check")
         self.health_btn.clicked.connect(self.health_check)
         button_row.addWidget(self.health_btn)
@@ -306,6 +310,39 @@ class ObsidianCompanionLauncherWidget(QWidget):
         log_message = f"> {message}"
         self.log_output.append(log_message)
 
+    def stop_port_owner(self) -> None:
+        """Kill whatever process holds the expected port.
+
+        Needed when GeneralTools was closed without stopping the server: the
+        orphaned python process keeps the port and Start would be blocked.
+        """
+        port = self._expected_port()
+        if port is None:
+            QMessageBox.warning(self, "Invalid Port", "Expected port must be an integer between 1 and 65535.")
+            return
+
+        pid = self._find_port_pid(port)
+        if pid is None:
+            QMessageBox.information(self, "Port Free", f"No listening process found on port {port}.")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Stop Existing Process",
+            f"Kill PID {pid} that is listening on port {port}?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], check=False, capture_output=True, text=True)
+        except Exception as exc:
+            QMessageBox.critical(self, "Kill Failed", f"Failed to stop PID {pid}:\n{exc}")
+            return
+
+        self.log_output.append(f"> Stopped PID {pid} on port {port}")
+        self.status_label.setText(f"Stopped PID {pid} on port {port}")
+
     def start_server(self) -> None:
         if self._server_process.state() != QProcess.ProcessState.NotRunning:
             QMessageBox.information(self, "Already Running", "Server process is already running.")
@@ -333,7 +370,9 @@ class ObsidianCompanionLauncherWidget(QWidget):
             QMessageBox.warning(
                 self,
                 "Port In Use",
-                f"Port {port} is already in use by PID {pid}. Stop that process or change the server port before starting.",
+                f"Port {port} is already in use by PID {pid}. "
+                "Use the 'Stop Port Owner' button to kill the orphaned process, "
+                "or change the server port before starting.",
             )
             self.log_output.append(f"> Start blocked: port {port} is already in use by PID {pid}")
             self.status_label.setText(f"Status: Port {port} already in use")
@@ -443,6 +482,7 @@ class ObsidianCompanionLauncherWidget(QWidget):
         self.stop_btn.setEnabled(server_running)
         self.install_btn.setEnabled(not server_running and not task_running)
         self.check_port_btn.setEnabled(not task_running)
+        self.stop_port_owner_btn.setEnabled(not task_running)
         self.health_btn.setEnabled(not task_running)
         self.open_url_btn.setEnabled(not task_running)
 

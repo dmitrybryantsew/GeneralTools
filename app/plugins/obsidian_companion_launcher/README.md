@@ -22,6 +22,9 @@ Launches the Obsidian retrieval companion service — the FastAPI app under
   already in use.
 - `Stop Server` — terminates the managed process.
 - `Check Port` — netstat check for the expected port.
+- `Stop Port Owner` — kills whatever PID holds the expected port (with
+  confirmation). Needed when GeneralTools was closed without stopping the
+  server: the orphaned python process keeps the port and blocks Start.
 - `Health Check` — hits `http://127.0.0.1:43110/status` and reports version and
   allowlist size.
 - `Open Server URL` — opens the `/status` page in the browser.
