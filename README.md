@@ -72,6 +72,15 @@ PyQt GUI app that discovers script tools from `app/plugins/`, lists them, and su
 - `YT Playlist Downloader`: download YouTube playlist or single-video audio to MP3
   with retry handling. Requires `ffmpeg` installed on PATH.
   - Usage guide: `app/plugins/yt_playlist_downloader/README.md`.
+- `Article Search (Scientific Literature)`: multi-source literature discovery
+  (Crossref, OpenAlex, CyberLeninka, CORE, arXiv) with RU/EN queries, topic
+  keyword ranking, deduplication, OA/Unpaywall checks, legal full-text
+  resolution (verified OA PDFs / OA pages / DOI fallback) and CSV/JSON/Markdown
+  export. Includes a preset for bright silver plating in thiocyanate
+  electrolyte. Metadata + legal OA links only; no paywall-bypass services.
+  - Usage guide: `app/plugins/article_search/README.md`.
+  - CLI: `.venv\Scripts\python.exe -m app.plugins.article_search.cli --preset silver_thiocyanate --output output\report.md`
+  - Resolve full texts offline from a saved report: `.venv\Scripts\python.exe -m app.plugins.article_search.cli --from-json output\article_search_silver_thiocyanate.json --resolve 50 --resolve-all --email you@example.org --reading-list output\article_search_legal_reading_list.md`
 
 ## Settings
 

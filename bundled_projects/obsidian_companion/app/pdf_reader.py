@@ -169,7 +169,11 @@ def extract_pages(
     pages: list[PdfPageText] = []
     for page_number in range(start_page, end_page + 1):
         try:
-            raw = reader.pages[page_number - 1].extract_text() or ""
+            page = reader.pages[page_number - 1]
+            try:
+                raw = page.extract_text(extraction_mode="layout") or ""
+            except Exception:
+                raw = page.extract_text() or ""
         except Exception:
             raw = ""
         pages.append(PdfPageText(page_number=page_number, text=_clean_page_text(raw)))
@@ -208,5 +212,5 @@ def _clean_page_text(text: str) -> str:
     # Normalize runaway horizontal whitespace but keep line structure —
     # paragraph splitting depends on blank-line boundaries.
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
-    cleaned = "\n".join(line for line in lines if line)
+    cleaned = "\n".join(lines)
     return cleaned.strip()

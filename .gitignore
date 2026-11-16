@@ -71,3 +71,6 @@ Desktop.ini
 !bundled_projects/gpt4freeTest/requirements.txt
 
 tasks/
+
+# Local agent workspace state / memory
+.workbuddy-ai/
