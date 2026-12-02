@@ -2,8 +2,17 @@
 
 PyQt GUI app that discovers script tools from `app/plugins/`, lists them, and supports search by name/description.
 
-## Included tool
+> 🤖 **For AI Agents & Automation:** See [AGENTS.md](AGENTS.md) for the complete headless CLI reference, tool selection matrix, server port allocation map, and developer guidelines.
 
+## Included tools
+
+- `Quick Access`: bookmark folders and all child subfolders with configurable depth, edit and delete entries, and click any folder in the app menu or UI to open it instantly in Windows Explorer or PowerShell without navigating the Windows file manager.
+  - Usage guide: `app/plugins/quick_access/README.md`.
+  - CLI: `.venv\Scripts\python.exe -m app.plugins.quick_access.cli list`
+- `Quick Tools`: launcher for external tools, executables, and scripts, pre-configured with `MermaidDiagramExporter` (`E:\Games\UnityGames\importedUnityPackagesToAIWith\MermaidDiagramExporter`) for both GUI (Avalonia desktop) and CLI (Roslyn C# class diagram generator) execution.
+  - Usage guide: `app/plugins/quick_tools/README.md`.
+  - CLI: `.venv\Scripts\python.exe -m app.plugins.quick_tools.cli run mermaid --gui`
+  - CLI diagram export: `.venv\Scripts\python.exe -m app.plugins.quick_tools.cli run mermaid "E:\path\to\csharp\project" --format md`
 - Browser LLM Proxy Launcher: tabbed launcher for private Qwen, Z.AI, and DeepSeek browser-backed OpenAI-compatible proxies plus Hermes Agent configuration.
   - Clone/pull each proxy repo, run `npm install`, authenticate browser sessions, start/stop proxies, check health, and run chat/tool-call tests.
   - Usage guide: `app/plugins/browser_llm_proxy_launcher/README.md`.
@@ -86,6 +95,15 @@ PyQt GUI app that discovers script tools from `app/plugins/`, lists them, and su
 
 - General app settings now include `OpenRouter` and `Chutes` API keys.
 - They are stored in local app settings and mirrored into `bundled_projects/gpt4freeTest/.env`.
+
+## Server Ports Map
+
+| Port | Service | Project / Plugin | Description |
+| :--- | :--- | :--- | :--- |
+| **43110** | Obsidian Companion | `bundled_projects/obsidian_companion` | FastAPI scanner, indexer, and PDF reader for Obsidian |
+| **8005** | Local Embedding | `app/plugins/local_embedding_server` | llama-server with Qwen3-Embedding GGUF |
+| **8000** | Local LLM | `app/plugins/local_llm_server` | llama-server with GGUF chat models |
+| **8080** / **8090** | CrispASR | `bundled_projects/CrispASR` | Vulkan-accelerated ASR and TTS server |
 
 ## Run
 

@@ -153,5 +153,41 @@ def build_stylesheet(theme_name: str) -> str:
         background: {theme["panel_alt"]};
         width: 8px;
     }}
+    QMenuBar {{
+        background: {theme["panel"]};
+        color: {theme["text"]};
+        border-bottom: 1px solid {theme["border"]};
+        padding: 4px 8px;
+        font-weight: 600;
+    }}
+    QMenuBar::item {{
+        background: transparent;
+        padding: 6px 12px;
+        border-radius: 6px;
+    }}
+    QMenuBar::item:selected {{
+        background: {theme["surface_alt"]};
+        color: {theme["accent"]};
+    }}
+    QMenu {{
+        background: {theme["surface"]};
+        color: {theme["text"]};
+        border: 1px solid {theme["border"]};
+        border-radius: 8px;
+        padding: 6px;
+    }}
+    QMenu::item {{
+        padding: 6px 24px 6px 14px;
+        border-radius: 6px;
+    }}
+    QMenu::item:selected {{
+        background: {theme["selected"]};
+        color: {theme["text"]};
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: {theme["border"]};
+        margin: 4px 8px;
+    }}
     """
 

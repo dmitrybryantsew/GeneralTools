@@ -20,9 +20,10 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QListView,
     QMainWindow,
+    QMenu,
+    QMenuBar,
     QMessageBox,
     QPushButton,
-    QLineEdit,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -31,6 +32,8 @@ from PyQt6.QtWidgets import (
 
 from app.plugin_base import ScriptPlugin
 from app.plugin_loader import load_plugins
+from app.plugins.quick_access.manager import QuickAccessFolder, QuickAccessManager
+from app.plugins.quick_tools.manager import QuickTool, QuickToolsManager
 from app.settings import AppSettings, SettingsStore, sync_project_env
 from app.style import available_themes, build_stylesheet
 
@@ -252,9 +255,158 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 5)
 
         main_layout.addWidget(splitter, stretch=1)
+        self._setup_menu_bar()
         self._apply_settings()
         self.refresh_list()
         self.catalog_tabs.setCurrentIndex(0 if self._settings.start_view == "classic" else 1)
+
+    def _setup_menu_bar(self) -> None:
+        menubar = self.menuBar()
+
+        self.quick_access_menu = menubar.addMenu("Quick Access")
+        self.quick_access_menu.aboutToShow.connect(self._populate_quick_access_menu)
+
+        self.quick_tools_menu = menubar.addMenu("Quick Tools")
+        self.quick_tools_menu.aboutToShow.connect(self._populate_quick_tools_menu)
+
+    def _populate_quick_access_menu(self) -> None:
+        self.quick_access_menu.clear()
+        manager = QuickAccessManager()
+        folders = manager.load_folders()
+
+        if not folders:
+            empty_act = self.quick_access_menu.addAction("No folders bookmarked yet")
+            empty_act.setEnabled(False)
+        else:
+            roots = [f for f in folders if not f.is_subfolder]
+            subs_by_parent: dict[str, list[QuickAccessFolder]] = {}
+            for f in folders:
+                if f.is_subfolder and f.parent_path:
+                    subs_by_parent.setdefault(f.parent_path, []).append(f)
+
+            for root in roots:
+                children = subs_by_parent.get(root.path, [])
+                if children:
+                    root_submenu = self.quick_access_menu.addMenu(f"📁 {root.name}")
+                    open_root_act = root_submenu.addAction(f"Open '{root.name}'")
+                    open_root_act.triggered.connect(
+                        lambda checked=False, p=root.path: QuickAccessManager.open_in_explorer(p)
+                    )
+                    root_submenu.addSeparator()
+                    for child in children:
+                        disp_name = child.name.split("/")[-1] if "/" in child.name else child.name
+                        sub_act = root_submenu.addAction(f"↳ {disp_name}")
+                        sub_act.triggered.connect(
+                            lambda checked=False, p=child.path: QuickAccessManager.open_in_explorer(p)
+                        )
+                else:
+                    act = self.quick_access_menu.addAction(f"📁 {root.name}")
+                    act.triggered.connect(
+                        lambda checked=False, p=root.path: QuickAccessManager.open_in_explorer(p)
+                    )
+
+            orphan_subs = [
+                f for f in folders if f.is_subfolder and not any(r.path == f.parent_path for r in roots)
+            ]
+            if orphan_subs:
+                self.quick_access_menu.addSeparator()
+                for sub in orphan_subs:
+                    act = self.quick_access_menu.addAction(f"📁 {sub.name}")
+                    act.triggered.connect(
+                        lambda checked=False, p=sub.path: QuickAccessManager.open_in_explorer(p)
+                    )
+
+        add_act = self.quick_access_menu.addAction("➕ Add Folder to Quick Access...")
+        add_act.triggered.connect(self._menu_add_quick_access_folder)
+
+        split_act = self.quick_access_menu.addAction("✂️ Cut File for Chat...")
+        split_act.triggered.connect(self._menu_split_file_for_chat)
+
+        manage_act = self.quick_access_menu.addAction("⚙️ Manage Quick Access...")
+        manage_act.triggered.connect(lambda: self.select_and_open_plugin("quick_access"))
+
+    def _menu_split_file_for_chat(self) -> None:
+        from app.plugins.quick_access.plugin import SplitForChatDialog
+        dialog = SplitForChatDialog(parent=self)
+        dialog.exec()
+
+    def _populate_quick_tools_menu(self) -> None:
+        self.quick_tools_menu.clear()
+        manager = QuickToolsManager()
+        tools = manager.load_tools()
+
+        for tool in tools:
+            if tool.tool_type == "mermaid":
+                mermaid_menu = self.quick_tools_menu.addMenu(f"🧜‍♂️ {tool.name}")
+                gui_act = mermaid_menu.addAction("🚀 Launch Avalonia GUI")
+                gui_act.triggered.connect(
+                    lambda checked=False, t=tool: manager.launch_tool(t, for_gui=True, detached=True)
+                )
+                cli_act = mermaid_menu.addAction("▶ Open CLI Exporter Panel...")
+                cli_act.triggered.connect(lambda: self.select_and_open_plugin("quick_tools"))
+                mermaid_menu.addSeparator()
+                proj_act = mermaid_menu.addAction("📁 Open Project Folder")
+                proj_act.triggered.connect(
+                    lambda checked=False, p=tool.target_path: QuickAccessManager.open_in_explorer(p)
+                )
+            else:
+                tool_sub = self.quick_tools_menu.addMenu(f"🔧 {tool.name}")
+                if tool.launch_mode in ("gui", "both"):
+                    gui_act = tool_sub.addAction("🚀 Launch (GUI)")
+                    gui_act.triggered.connect(
+                        lambda checked=False, t=tool: manager.launch_tool(t, for_gui=True, detached=True)
+                    )
+                run_act = tool_sub.addAction("▶ Run in Quick Tools Console...")
+                run_act.triggered.connect(lambda: self.select_and_open_plugin("quick_tools"))
+
+        self.quick_tools_menu.addSeparator()
+        add_tool_act = self.quick_tools_menu.addAction("➕ Add Quick Tool...")
+        add_tool_act.triggered.connect(self._menu_add_quick_tool)
+
+        manage_tools_act = self.quick_tools_menu.addAction("⚙️ Manage Quick Tools...")
+        manage_tools_act.triggered.connect(lambda: self.select_and_open_plugin("quick_tools"))
+
+    def _menu_add_quick_access_folder(self) -> None:
+        from app.plugins.quick_access.plugin import AddFolderDialog
+        dialog = AddFolderDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            data = dialog.get_data()
+            manager = QuickAccessManager()
+            manager.add_folder(
+                target_path=data["path"],
+                name=data["name"],
+                include_subfolders=data["include_subfolders"],
+                max_depth=data["depth"],
+                ignore_hidden=data["ignore_hidden"],
+                group=data["group"],
+            )
+
+    def _menu_add_quick_tool(self) -> None:
+        from app.plugins.quick_tools.plugin import ToolDialog
+        dialog = ToolDialog(parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            data = dialog.get_data()
+            manager = QuickToolsManager()
+            manager.add_tool(
+                name=data["name"],
+                target_path=data["target_path"],
+                description=data["description"],
+                category=data["category"],
+                working_dir=data["working_dir"],
+                default_args=data["default_args"],
+                launch_mode=data["launch_mode"],
+            )
+
+    def select_and_open_plugin(self, plugin_id: str) -> None:
+        if self.search_input.text():
+            self.search_input.clear()
+
+        for row, plugin in enumerate(self._filtered_plugins):
+            if plugin.plugin_id == plugin_id:
+                self.list_widget.setCurrentRow(row)
+                self.gallery_widget.setCurrentRow(row)
+                self.open_selected_plugin()
+                break
 
     def reload_plugins(self) -> None:
         self._plugins = load_plugins()
